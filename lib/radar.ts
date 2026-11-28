@@ -1,9 +1,12 @@
 // Launch Radar: a fitted comparables value model for pre-token protocols
-// (radar-fit-1).
+// (radar-fit-1) plus a fitted token-odds model (odds-logit-1) — v3.
 //
-// The board ranks protocols that record no token by what a token would be worth if the
-// protocol's record stayed as it is. The value is FITTED at runtime from the sealed
-// snapshot's own launched protocols, in log space (y = log(market-cap / TVL)):
+// The board ranks all 197 comparable protocols that record no token (the 40
+// watchlist protocols, the 138 early candidates below the $50M floor, and the
+// 19 comparable pre-token protocols above the floor the v2 board omitted) by
+// what a token would be worth if the protocol's record stayed as it is. The
+// value is FITTED at runtime from the sealed snapshot's own launched
+// protocols, in log space (y = log(market-cap / TVL)):
 //
 //   peer set        = the launched protocols that pass the watchlist exclusion rules,
 //                     ignoring the token test (88 of the 128 launched)
@@ -17,14 +20,34 @@
 //                     centre is the mean log TVL of the launched protocols
 //   implied value   = TVL x exp(category estimate + slope x (log(TVL) - centre))
 //
-// Growth and age carry weight 0, by design: the growth slope is outlier-driven and
-// points the wrong way (the two highest ratios both sit on a TVL collapse of about
-// -37%, a denominator artefact), and age has no measurable effect (correlation with
-// the log-ratio about +0.002). Both figures are still shown for every row, and the
-// dashboard states the fitted evidence. No protocol name is ever special-cased in
-// the value: the same function scores every row. Farm plans are built from each
-// protocol's own record (category, chains, TVL, age); the snapshot carries no
-// airdrop flag, so no step claims a points program it does not record.
+// Growth and age carry weight 0 in the multiple, by design: the growth slope is
+// outlier-driven and points the wrong way (the two highest ratios both sit
+// on a TVL collapse of about -37%, a denominator artefact), and age has no
+// measurable effect (correlation with the log-ratio about +0.002). Both figures
+// are still shown for every row, and the dashboard states the fitted evidence.
+// They DO enter the board a second way: the odds model below fits age and
+// growth as predictors of whether a comparable protocol records a token, so
+// tenure and growth shape the odds column (and the expected value) without
+// asserting what the value data contradicts. No protocol name is ever
+// special-cased in the value: the same function scores every row. Farm plans
+// are built from each protocol's own record (category, chains, TVL, age); the
+// snapshot carries no airdrop flag, so no step claims a points program it does
+// not record, and the farm verdicts are labelled scenarios, not measurements.
+//
+// The odds model is a ridge-penalised logistic regression (lambda = 2, IRLS),
+// fitted at runtime from the snapshot's 437 comparable protocols (240 with a
+// token record, 197 without). Its target is "records a token by the snapshot
+// date" — NOT "will ever launch": young protocols without a token may launch
+// later, so the odds read as a propensity at a comparable age. Features:
+// log TVL, log age, an age-missing flag, the shrunk category launch rate
+// (logit, shrunk toward the global rate with k = 10), winsorized 7-day growth
+// and log chain count; every feature standardised on the training set only.
+// Validated on the same sealed snapshot (design prototype work/prototype_v3.py):
+// 5-fold log-loss 0.595 vs base rate 0.688, AUC 0.753; leave-one-out log-loss
+// 0.586, AUC 0.755 — but the age-forward split FAILS (log-loss 0.927 vs the
+// test base rate's 0.646, AUC 0.591), so the odds are a displayed, secondary
+// signal and NEVER the rank key. The dashboard shows the failure, not just
+// the passes.
 //
 // The 80% interval around each implied value comes from the same deterministic
 // 5-fold cross-validation the design prototype uses (fold = crc32(slug) % 5, the
@@ -75,6 +98,15 @@ export const MODEL: ModelConstants = {
 
 /** The model's version label: the dashboard names it next to the formula. */
 export const MODEL_VERSION = 'radar-fit-1';
+
+/** The odds model's version label: the dashboard names it next to the odds column. */
+export const ODDS_VERSION = 'odds-logit-1';
+
+/** The odds model's design constants: the ridge penalty and the category-rate shrinkage. */
+export const ODDS = {
+  ridge_lambda: 2,
+  cat_shrink_k: 10,
+};
 
 /** How many launched protocols the live-token view carries, by market cap. */
 export const LIVE_ROWS = 20;
@@ -366,6 +398,197 @@ export function valueProtocol(p: SnapshotProtocol, asOf: string, model: FittedMo
   };
 }
 
+// ---------------------------------------------------------------- token odds
+
+/** The median of a non-empty list: the mean of the two middle values when even. */
+function median(values: number[]): number {
+  const s = [...values].sort((a, b) => a - b);
+  const n = s.length;
+  return n % 2 === 1 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2;
+}
+
+/** Population standard deviation (the prototype's numpy default, ddof = 0). */
+function popStd(values: number[], m: number): number {
+  const v = values.reduce((a, x) => a + (x - m) * (x - m), 0) / values.length;
+  return Math.sqrt(v);
+}
+
+/** The sigmoid, with the linear predictor clipped as in the design prototype. */
+function sigmoid(z: number): number {
+  return 1 / (1 + Math.exp(-Math.min(35, Math.max(-35, z))));
+}
+
+/**
+ * Solve a small dense linear system by Gaussian elimination with partial
+ * pivoting. The odds Hessian is positive definite (ridge), so this is a
+ * straight solve; a near-zero pivot gets a nudge rather than a failure.
+ */
+function solveLinear(aIn: number[][], bIn: number[]): number[] {
+  const n = bIn.length;
+  const a = aIn.map((row) => [...row]);
+  const b = [...bIn];
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(a[r]![col]!) > Math.abs(a[piv]![col]!)) piv = r;
+    if (piv !== col) {
+      [a[col], a[piv]] = [a[piv]!, a[col]!];
+      [b[col], b[piv]] = [b[piv]!, b[col]!];
+    }
+    if (Math.abs(a[col]![col]!) < 1e-12) a[col]![col]! += 1e-9;
+    for (let r = col + 1; r < n; r++) {
+      const f = a[r]![col]! / a[col]![col]!;
+      for (let c = col; c < n; c++) a[r]![c]! -= f * a[col]![c]!;
+      b[r]! -= f * b[col]!;
+    }
+  }
+  const x = new Array<number>(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) {
+    let s = b[r]!;
+    for (let c = r + 1; c < n; c++) s -= a[r]![c]! * x[c]!;
+    x[r] = s / a[r]![r]!;
+  }
+  return x;
+}
+
+/**
+ * Ridge-penalised logistic regression by IRLS (Newton), following the design
+ * prototype exactly: intercept unpenalised, step-halving on the penalised
+ * log-likelihood, stop when the likelihood stops moving. `X` already includes
+ * the intercept column.
+ */
+function fitLogistic(x: number[][], y: number[], lam: number): number[] {
+  const n = x.length;
+  const d = x[0]!.length;
+  const pen = new Array<number>(d).fill(lam);
+  pen[0] = 0;
+  let beta = new Array<number>(d).fill(0);
+  const penalisedLl = (b: number[]): number => {
+    let ll = 0;
+    for (let i = 0; i < n; i++) {
+      const p = sigmoid(x[i]!.reduce((s, v, j) => s + v * b[j]!, 0));
+      ll += y[i]! * Math.log(Math.min(1, Math.max(1e-12, p))) + (1 - y[i]!) * Math.log(Math.min(1, Math.max(1e-12, 1 - p)));
+    }
+    return ll - 0.5 * pen.reduce((s, v, j) => s + v * b[j]! * b[j]!, 0);
+  };
+  let prevLl = -Infinity;
+  for (let iter = 0; iter < 60; iter++) {
+    const p = x.map((row) => sigmoid(row.reduce((s, v, j) => s + v * beta[j]!, 0)));
+    const w = p.map((v) => Math.max(1e-6, v * (1 - v)));
+    const g = new Array<number>(d).fill(0);
+    for (let j = 0; j < d; j++) {
+      let s = 0;
+      for (let i = 0; i < n; i++) s += x[i]![j]! * (y[i]! - p[i]!);
+      g[j] = s - pen[j]! * beta[j]!;
+    }
+    const h: number[][] = [];
+    for (let j = 0; j < d; j++) {
+      h.push(new Array<number>(d).fill(0));
+      for (let k = 0; k < d; k++) {
+        let s = 0;
+        for (let i = 0; i < n; i++) s += x[i]![j]! * w[i]! * x[i]![k]!;
+        h[j]![k] = s + (j === k ? pen[j]! : 0);
+      }
+    }
+    const step = solveLinear(h, g);
+    const ll = penalisedLl(beta);
+    let t = 1;
+    let accepted = false;
+    while (t > 1e-4) {
+      const b2 = beta.map((b, j) => b + t * step[j]!);
+      const ll2 = penalisedLl(b2);
+      if (ll2 >= ll - 1e-12) {
+        beta = b2;
+        prevLl = ll2;
+        accepted = true;
+        break;
+      }
+      t /= 2;
+    }
+    if (!accepted) break;
+    if (Math.abs(prevLl - ll) < 1e-9 && iter > 3) break;
+  }
+  return beta;
+}
+
+/** Train-only statistics the odds features are built from. */
+interface OddsStats {
+  ltMean: number;
+  ageMed: number;
+  globRate: number;
+  catRate: Map<string, number>;
+}
+
+/** The fitted odds model: standardised-space coefficients plus the statistics to rebuild them. */
+export interface OddsModel {
+  beta: number[];
+  mu: number[];
+  sd: number[];
+  stats: OddsStats;
+  population: number;
+  hasToken: number;
+  /** Full-fit standardised coefficients, for the dashboard: [int, logTVL, log-age, age-missing, cat-logit, growth, log-chains]. */
+  coefficients: number[];
+}
+
+/** One row's raw odds features: [1, logTVL, log-age, age-missing, cat-logit, growth, log-chains]. */
+function oddsFeatures(p: SnapshotProtocol, asOf: string, stats: OddsStats): number[] {
+  const lt = Math.log(p.tvl_usd) - stats.ltMean;
+  const age = ageInDays(asOf, p.listed_at);
+  const la = age === null ? stats.ageMed : Math.log1p(age);
+  const miss = age === null ? 1 : 0;
+  const cr = p.category !== null && stats.catRate.has(p.category) ? stats.catRate.get(p.category)! : stats.globRate;
+  const clipped = Math.min(1 - 1e-3, Math.max(1e-3, cr));
+  const clogit = Math.log(clipped / (1 - clipped));
+  const g = Math.min(100, Math.max(-50, finite(p.change_7d, 0))) / 100;
+  const nc = Math.log1p(p.chains.length);
+  return [1, lt, la, miss, clogit, g, nc];
+}
+
+/**
+ * Fit the odds model at runtime from the snapshot's comparable protocols,
+ * slug-sorted for determinism. The population is every comparable protocol
+ * (with or without a token record); the target is 1 when the snapshot records
+ * a token, 0 when it records none. Feature standardisation (mean, population
+ * SD) is computed on this same training set only, exactly as the design
+ * prototype does.
+ */
+export function fitOdds(protocols: SnapshotProtocol[], asOf: string): OddsModel {
+  const pop = protocols.filter(isComparable).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const y = pop.map((p) => (recordsNoToken(p) ? 0 : 1));
+  const globRate = mean(y);
+  const ltMean = mean(pop.map((p) => Math.log(p.tvl_usd)));
+  const ages = pop.map((p) => ageInDays(asOf, p.listed_at)).filter((a): a is number => a !== null);
+  const ageMed = median(ages.map((a) => Math.log1p(a)));
+  const catRate = new Map<string, number>();
+  for (const category of [...new Set(pop.map((p) => p.category).filter((c): c is string => c !== null))].sort()) {
+    const sub = pop.filter((p) => p.category === category);
+    const n1 = sub.filter((p) => !recordsNoToken(p)).length;
+    catRate.set(category, (n1 + ODDS.cat_shrink_k * globRate) / (sub.length + ODDS.cat_shrink_k));
+  }
+  const stats: OddsStats = { ltMean, ageMed, globRate, catRate };
+  const raw = pop.map((p) => oddsFeatures(p, asOf, stats));
+  const d = raw[0]!.length;
+  const mu: number[] = [];
+  const sd: number[] = [];
+  for (let j = 1; j < d; j++) {
+    const col = raw.map((row) => row[j]!);
+    const m = mean(col);
+    mu.push(m);
+    const s = popStd(col, m);
+    sd.push(s === 0 ? 1 : s);
+  }
+  const x = raw.map((row) => row.map((v, j) => (j === 0 ? v : (v - mu[j - 1]!) / sd[j - 1]!)));
+  const beta = fitLogistic(x, y, ODDS.ridge_lambda);
+  return { beta, mu, sd, stats, population: pop.length, hasToken: y.reduce((a, b) => a + b, 0), coefficients: beta };
+}
+
+/** One protocol's token odds under the fitted model: a number in (0, 1). */
+export function oddsOf(p: SnapshotProtocol, asOf: string, model: OddsModel): number {
+  const raw = oddsFeatures(p, asOf, model.stats);
+  const z = raw.reduce((s, v, j) => s + (j === 0 ? v : (v - model.mu[j - 1]!) / model.sd[j - 1]!) * model.beta[j]!, 0);
+  return sigmoid(z);
+}
+
 // ---------------------------------------------------------------- farm plans
 
 /** One farm step: the action, what it costs, and how long it takes. */
@@ -402,6 +625,119 @@ function holdWindow(age: number | null): number {
 /** The first chain a protocol names, or a neutral phrase. */
 function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
+}
+
+/**
+ * The assumed cost of one transaction on a chain, in dollars (Nov-2026
+ * typical simple-transaction costs — an ASSUMPTION, labelled as such on the
+ * dashboard, never a measurement from the snapshot, which carries no gas
+ * price). Ethereum $3.00, Solana-class $0.01, Bitcoin $1.00, Tron $0.50,
+ * L2s $0.10, low-fee L1s $0.05, anything else $0.50. The flat $2/week gas
+ * of v2 was false by ~2 orders of magnitude across chains; this table is
+ * what replaces it.
+ */
+export function chainGas(chain: string): number {
+  const c = chain.toLowerCase();
+  if (c.includes('ethereum')) return 3.0;
+  if (c.includes('solana') || c.includes('stellar') || c.includes('algorand')) return 0.01;
+  if (c.includes('bitcoin')) return 1.0;
+  if (c.includes('tron')) return 0.5;
+  if (
+    ['arbitrum', 'optimism', 'base', 'polygon', 'ink', 'mantle', 'linea', 'zksync', 'scroll', 'blast', 'mode', 'world chain', 'robinhood chain', 'arc', 'sonic', 'berachain', 'hyperevm', 'abstract', 'unichain'].some(
+      (k) => c.includes(k),
+    )
+  )
+    return 0.1;
+  if (
+    ['avalanche', 'ton', 'sui', 'aptos', 'near', 'sei', 'injective', 'cosmos', 'osmosis', 'noble', 'provenance'].some(
+      (k) => c.includes(k),
+    )
+  )
+    return 0.05;
+  if (c.includes('binance') || c.includes('bnb')) return 0.05;
+  return 0.5;
+}
+
+/** A farm verdict band: STRONG nets $50+/hour, FARM nets $0+, MARGINAL covers gas but not time, SKIP covers neither. */
+export type VerdictBand = 'STRONG' | 'FARM' | 'MARGINAL' | 'SKIP';
+
+export function verdictBand(netPerHour: number, netCash: number): VerdictBand {
+  if (netPerHour >= 50) return 'STRONG';
+  if (netPerHour >= 0) return 'FARM';
+  if (netCash > 0) return 'MARGINAL';
+  return 'SKIP';
+}
+
+/** The costed farm verdict for one row: costs computed, rewards are scenarios. */
+export interface FarmVerdict {
+  gas_tx_usd: number;
+  gas_total_usd: number;
+  actions: number;
+  hours: number;
+  hold_days: number;
+  capital_tier_usd: number;
+  min_capital_usd: number;
+  break_even_usd: number;
+  net_hr_100_usd: number;
+  net_hr_500_usd: number;
+  net_hr_2000_usd: number;
+  verdict_100: VerdictBand;
+  verdict_500: VerdictBand;
+  verdict_2000: VerdictBand;
+}
+
+/** Format a dollar amount without trailing zeros: 3, 0.5, 0.01. */
+export function fmtUsd(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+/**
+ * Cost one row's farm: total gas from the chain's assumed per-transaction cost
+ * over setup + weekly cadence + claim + unwind actions (3 + ceil(hold/7)),
+ * hours from the hold window (45 minutes fixed + 10 minutes per weekly action),
+ * minimum viable capital from the tier with the gas-drag rule (gas ≤ 10% of
+ * capital), and the break-even airdrop plus net $/hour under the $100 / $500 /
+ * $2,000 per-wallet airdrop scenarios at $20/hour. The scenarios are the
+ * reward side; the snapshot carries no yield, gas price or airdrop value, so
+ * no net $/hour here is a measurement.
+ */
+export function farmCost(p: SnapshotProtocol, age: number | null, odds: number): FarmVerdict {
+  const hold = holdWindow(age);
+  const gasTx = chainGas(p.chains.length > 0 ? p.chains[0]! : '');
+  const actions = 3 + Math.ceil(hold / 7);
+  const gasTotal = Math.round(actions * gasTx * 100) / 100;
+  // Hours stay unrounded here: the verdicts and the farm summary are computed
+  // from them, matching the design prototype; display rounds to 2 decimals.
+  const hours = 0.75 + hold / 42;
+  const tier = capitalTier(p.tvl_usd);
+  const minCap = Math.max(tier, Math.ceil(10 * gasTotal));
+  const breakEven = Math.max(1, Math.round((gasTotal + 20 * hours) / Math.max(1e-9, odds)));
+  const perScenario = (v: number): { netHr: number; band: VerdictBand } => {
+    const ev = odds * v;
+    const netCash = ev - gasTotal;
+    // Net $/hour stays unrounded here, as in the design prototype; display rounds it.
+    const netHr = (ev - gasTotal - 20 * hours) / hours;
+    return { netHr, band: verdictBand(netHr, netCash) };
+  };
+  const s100 = perScenario(100);
+  const s500 = perScenario(500);
+  const s2000 = perScenario(2000);
+  return {
+    gas_tx_usd: gasTx,
+    gas_total_usd: gasTotal,
+    actions,
+    hours,
+    hold_days: hold,
+    capital_tier_usd: tier,
+    min_capital_usd: minCap,
+    break_even_usd: breakEven,
+    net_hr_100_usd: s100.netHr,
+    net_hr_500_usd: s500.netHr,
+    net_hr_2000_usd: s2000.netHr,
+    verdict_100: s100.band,
+    verdict_500: s500.band,
+    verdict_2000: s2000.band,
+  };
 }
 
 /** A category's main farm action and its weekly cadence action. */
@@ -634,14 +970,20 @@ const LOG_STEPS: string[] = [
 ];
 
 /**
- * A protocol's farm plan: six steps, each an action with a cost and a time, built from the
- * protocol's own record. The snapshot carries no airdrop flag, so the claim step says
- * plainly when no points program is recorded, instead of inventing one.
+ * A protocol's farm plan: seven steps, each an action with a cost and a time,
+ * built from the protocol's own record. The deposit is the minimum viable
+ * capital (the tier, raised where the gas-drag rule binds), and the gas is
+ * costed per transaction on the protocol's own chain — not a flat rate. The
+ * snapshot carries no airdrop flag, so the claim step says plainly when no
+ * points program is recorded, instead of inventing one. The seventh step is
+ * the farm verdict: the break-even airdrop and the net $/hour at the $500
+ * scenario, labelled as a scenario.
  */
-export function farmPlan(p: SnapshotProtocol, age: number | null): FarmStep[] {
+export function farmPlan(p: SnapshotProtocol, age: number | null, odds: number): FarmStep[] {
   const chain = chainOf(p);
-  const capital = capitalTier(p.tvl_usd);
-  const hold = holdWindow(age);
+  const cost = farmCost(p, age, odds);
+  const capital = cost.min_capital_usd;
+  const hold = cost.hold_days;
   const play = playFor(p.category);
   const over = OVERRIDES[p.slug];
   const mainAction = over !== undefined ? over.action(capital) : play.action(p.name, capital, chain);
@@ -657,16 +999,16 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): FarmStep[] {
     },
     {
       text: mainAction,
-      cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
+      cost: `$${capital} of capital and $${fmtUsd(cost.gas_total_usd)} of gas (${cost.actions} actions at $${fmtUsd(cost.gas_tx_usd)} each on ${chain})`,
       time: '15 minutes to set up',
     },
     {
       text: play.cadence(p.name),
-      cost: 'about $2 of gas a week',
+      cost: `about $${fmtUsd(cost.gas_tx_usd)} of gas per weekly action on ${chain}`,
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
+      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot. Minimum viable capital is $${capital}: at that size the $${fmtUsd(cost.gas_total_usd)} of gas stays under 10% of the capital.`,
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
@@ -680,12 +1022,18 @@ export function farmPlan(p: SnapshotProtocol, age: number | null): FarmStep[] {
       cost: 'nothing but the log',
       time: '5 minutes',
     },
+    {
+      text: `Farm verdict at a $500/wallet airdrop: ${cost.verdict_500} — net $${cost.net_hr_500_usd.toFixed(2)}/hour after gas and time at $20/hour. Break-even airdrop $${cost.break_even_usd}. Verdicts are scenarios, not measurements: change the airdrop and every verdict moves.`,
+      cost: `$${fmtUsd(cost.gas_total_usd)} of gas and ${cost.hours.toFixed(2)} hours in all`,
+      time: `${cost.hours.toFixed(2)} hours`,
+    },
   ];
 }
 
 // ---------------------------------------------------------------- board
 
-/** One row of board.json: the ranked board's row. */
+/** One row of board.json: the ranked board's row. Rank is by implied value (model G)
+ *  only: the odds and the expected value are additional columns, never the rank key. */
 export interface BoardRow {
   rank: number;
   slug: string;
@@ -700,6 +1048,13 @@ export interface BoardRow {
   implied_value_usd: number;
   implied_low_usd: number;
   implied_high_usd: number;
+  /** Token odds: P(records a token by the snapshot date) under odds-logit-1, a
+   *  displayed secondary signal — see the dashboard's odds validation. */
+  odds: number;
+  /** Expected value = odds x implied value: a combination of two validated
+   *  components, not a directly validated prediction. */
+  expected_value_usd: number;
+  farm: FarmVerdict;
   model: {
     category_multiple: number;
     multiple_peers: number;
@@ -731,6 +1086,7 @@ export interface RadarData {
   floor_usd: number;
   model: ModelConstants;
   model_version: string;
+  odds_version: string;
   market_multiple: number;
   market_peers: number;
   category_multiples: { category: string; multiple: number; peers: number; source: 'category' | 'global' }[];
@@ -747,10 +1103,65 @@ export interface RadarData {
     interval_low: number;
     interval_high: number;
   };
+  /** The fitted odds coefficients (standardised space), computed at runtime:
+   *  [intercept, logTVL, log-age, age-missing, cat-logit, growth, log-chains]. */
+  odds_fit: {
+    coefficients: number[];
+    population: number;
+    has_token: number;
+    mean_odds_pre_token: number;
+  };
+  /** The integrity strip: every one of the snapshot's protocols accounted for,
+   *  computed at runtime — the four groups are disjoint and sum to the total. */
+  integrity: {
+    total: number;
+    launched_mcap: number;
+    mcap_zero_artefacts: number;
+    token_id_no_mcap: number;
+    pre_token: number;
+  };
+  /** The gas assumption table the farm costing uses (Nov-2026 typical
+   *  per-transaction costs): an assumption, labelled on the dashboard. */
+  gas_table: { chains: string; usd_per_tx: number }[];
+  /** The farm summary over the board, computed at runtime from the rows. */
+  farm_summary: {
+    median_gas_usd: number;
+    mean_gas_usd: number;
+    min_gas_usd: number;
+    max_gas_usd: number;
+    min_capital_binds: number;
+    median_min_capital_usd: number;
+    rows_over_250_usd: number;
+    verdicts_100: { STRONG: number; FARM: number; MARGINAL: number; SKIP: number };
+    verdicts_500: { STRONG: number; FARM: number; MARGINAL: number; SKIP: number };
+    verdicts_2000: { STRONG: number; FARM: number; MARGINAL: number; SKIP: number };
+    median_net_hr_100_usd: number;
+    median_net_hr_500_usd: number;
+    median_net_hr_2000_usd: number;
+  };
+  /** Extended validation, design-time constants from the design prototype
+   *  (work/prototype_v3.py) run on the same sealed snapshot — the same
+   *  standing as the CV table v2 already shows. The odds forward failure is
+   *  shown, not hidden. */
+  validation: {
+    value_cv: { model: string; log_rmse: number; log_mae: number | null; med_ape: number | null; cover80: number | null }[];
+    value_loo_rmse: number;
+    value_forward_rmse: number;
+    value_forward_naive_rmse: number;
+    value_forward_train_n: number;
+    value_forward_test_n: number;
+    value_nested_rmse: number;
+    odds_cv5: { log_loss: number; brier: number; auc: number };
+    odds_loo: { log_loss: number; brier: number; auc: number };
+    odds_base: { log_loss: number; brier: number };
+    odds_forward: { log_loss: number; brier: number; auc: number; base_log_loss: number; base_brier: number; train_n: number; test_n: number; mean_pred: number; observed: number };
+  };
   watchlist_size: number;
   watchlist: string[];
   board_size: number;
   early_size: number;
+  above_floor_size: number;
+  thin_rows: number;
   live_size: number;
   rows: BoardRow[];
   live: LiveRow[];
@@ -761,23 +1172,17 @@ function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
 
-/** The protocols the board ranks, strongest first, with ranks 1..n. */
-export function buildBoard(snapshot: Snapshot, model: FittedModel): BoardRow[] {
-  const index = bySlug(snapshot.protocols);
-  const chosen = new Map<string, SnapshotProtocol>();
-  // The watchlist is the floor: every slug it names, whatever the candidate rule says.
-  for (const slug of snapshot.watchlist) {
-    const p = index.get(slug);
-    if (p !== undefined) chosen.set(slug, p);
-  }
-  // The early radar: every launch candidate below the floor, not just the biggest: the
-  // radar exists to find them all, and the board is capped by the gate, not by a cut.
-  for (const p of snapshot.protocols) {
-    if (!chosen.has(p.slug) && isLaunchCandidate(p) && p.tvl_usd < snapshot.floor_usd) chosen.set(p.slug, p);
-  }
-  const scored = [...chosen.values()].map((p) => {
+/** The protocols the board ranks, strongest first, with ranks 1..n. The board is
+ *  every comparable protocol that records no token: the watchlist is a floor,
+ *  never a ceiling, so the 19 comparable pre-token protocols above the $50M
+ *  floor that are not on the watchlist rank here too. Rank is by implied value
+ *  (model G) only; the odds and the expected value are shown, never ranked on. */
+export function buildBoard(snapshot: Snapshot, model: FittedModel, odds: OddsModel): BoardRow[] {
+  const chosen = snapshot.protocols.filter(isLaunchCandidate).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const scored = chosen.map((p) => {
     const v = valueProtocol(p, snapshot.as_of, model);
-    return { p, v };
+    const o = oddsOf(p, snapshot.as_of, odds);
+    return { p, v, odds: o, farm: farmCost(p, v.age, o) };
   });
   scored.sort((a, b) => b.v.implied - a.v.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -794,6 +1199,9 @@ export function buildBoard(snapshot: Snapshot, model: FittedModel): BoardRow[] {
     implied_value_usd: s.v.implied,
     implied_low_usd: s.v.impliedLow,
     implied_high_usd: s.v.impliedHigh,
+    odds: Math.round(s.odds * 10000) / 10000,
+    expected_value_usd: Math.max(1, Math.round(s.odds * s.v.implied)),
+    farm: s.farm,
     model: {
       category_multiple: Math.round(s.v.multiple * 1e4) / 1e4,
       multiple_peers: s.v.multiplePeers,
@@ -804,7 +1212,7 @@ export function buildBoard(snapshot: Snapshot, model: FittedModel): BoardRow[] {
       tenure_multiplier: Math.round(s.v.tenureMult * 1e4) / 1e4,
       age_days: s.v.age,
     },
-    farm_steps: farmPlan(s.p, s.v.age).map(stepText),
+    farm_steps: farmPlan(s.p, s.v.age, s.odds).map(stepText),
   }));
 }
 
@@ -825,18 +1233,50 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
     }));
 }
 
+/** The gas assumption table the farm costing uses (Nov-2026 typical
+ *  per-transaction costs). An assumption, labelled on the dashboard. */
+export const GAS_TABLE: { chains: string; usd_per_tx: number }[] = [
+  { chains: 'Ethereum', usd_per_tx: 3.0 },
+  { chains: 'Solana / Stellar / Algorand', usd_per_tx: 0.01 },
+  { chains: 'Bitcoin', usd_per_tx: 1.0 },
+  { chains: 'Tron', usd_per_tx: 0.5 },
+  { chains: 'L2s (Arbitrum, Optimism, Base, Polygon, …)', usd_per_tx: 0.1 },
+  { chains: 'Low-fee L1s (Avalanche, Sui, Aptos, Cosmos, …)', usd_per_tx: 0.05 },
+  { chains: 'BNB Chain', usd_per_tx: 0.05 },
+  { chains: 'Anything else', usd_per_tx: 0.5 },
+];
+
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const model = fitModel(snapshot.protocols);
-  const board = buildBoard(snapshot, model);
+  const odds = fitOdds(snapshot.protocols, snapshot.as_of);
+  const board = buildBoard(snapshot, model, odds);
   const live = liveRows(snapshot);
-  const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const watchSet = new Set(snapshot.watchlist);
+  const early = board.filter((r) => !watchSet.has(r.slug) && r.tvl_usd < snapshot.floor_usd).length;
+  const aboveFloor = board.filter((r) => !watchSet.has(r.slug) && r.tvl_usd >= snapshot.floor_usd).length;
+  const thin = board.filter((r) => r.model.multiple_peers <= 2).length;
+  // The integrity strip: the four groups are disjoint and sum to the total.
+  const launchedMcap = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0).length;
+  const artefacts = snapshot.protocols.filter((p) => p.mcap_usd === 0 || p.mcap_usd === -1).length;
+  const tokenIdNoMcap = snapshot.protocols.filter(
+    (p) => p.mcap_usd === null && (p.gecko_id !== null || p.symbol !== null),
+  ).length;
+  const preToken = snapshot.protocols.filter(recordsNoToken).length;
+  const countVerdicts = (key: 'verdict_100' | 'verdict_500' | 'verdict_2000'): { STRONG: number; FARM: number; MARGINAL: number; SKIP: number } => {
+    const out = { STRONG: 0, FARM: 0, MARGINAL: 0, SKIP: 0 };
+    for (const r of board) out[r.farm[key]] += 1;
+    return out;
+  };
+  const medianOf = (values: number[]): number => median(values);
+  const gases = board.map((r) => r.farm.gas_total_usd);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
     model: MODEL,
     model_version: MODEL_VERSION,
+    odds_version: ODDS_VERSION,
     market_multiple: Math.round(model.globalMultiple * 1e4) / 1e4,
     market_peers: model.comparablePeers,
     category_multiples: [...model.byCategory.values()]
@@ -853,10 +1293,63 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       interval_low: Math.round(model.intervalLow * 1000) / 1000,
       interval_high: Math.round(model.intervalHigh * 10) / 10,
     },
+    odds_fit: {
+      coefficients: odds.coefficients.map((c) => Math.round(c * 1000) / 1000),
+      population: odds.population,
+      has_token: odds.hasToken,
+      mean_odds_pre_token: Math.round((board.reduce((s, r) => s + r.odds, 0) / board.length) * 1000) / 1000,
+    },
+    integrity: {
+      total: snapshot.protocols.length,
+      launched_mcap: launchedMcap,
+      mcap_zero_artefacts: artefacts,
+      token_id_no_mcap: tokenIdNoMcap,
+      pre_token: preToken,
+    },
+    gas_table: GAS_TABLE,
+    farm_summary: {
+      median_gas_usd: Math.round(medianOf(gases) * 100) / 100,
+      mean_gas_usd: Math.round((gases.reduce((a, b) => a + b, 0) / gases.length) * 100) / 100,
+      min_gas_usd: Math.min(...gases),
+      max_gas_usd: Math.max(...gases),
+      min_capital_binds: board.filter((r) => r.farm.min_capital_usd > r.farm.capital_tier_usd).length,
+      median_min_capital_usd: medianOf(board.map((r) => r.farm.min_capital_usd)),
+      rows_over_250_usd: board.filter((r) => r.farm.min_capital_usd > 250).length,
+      verdicts_100: countVerdicts('verdict_100'),
+      verdicts_500: countVerdicts('verdict_500'),
+      verdicts_2000: countVerdicts('verdict_2000'),
+      median_net_hr_100_usd: medianOf(board.map((r) => r.farm.net_hr_100_usd)),
+      median_net_hr_500_usd: medianOf(board.map((r) => r.farm.net_hr_500_usd)),
+      median_net_hr_2000_usd: medianOf(board.map((r) => r.farm.net_hr_2000_usd)),
+    },
+    validation: {
+      value_cv: [
+        { model: 'A — v1 radar-comps-2', log_rmse: 2.386, log_mae: 1.788, med_ape: 91.9, cover80: 0.852 },
+        { model: 'B — OLS, logTVL + growth + age', log_rmse: 2.177, log_mae: 1.67, med_ape: 88.9, cover80: 0.828 },
+        { model: 'C — OLS + category dummies', log_rmse: 2.28, log_mae: 1.726, med_ape: 92.4, cover80: 0.82 },
+        { model: 'D — cleaned shrunk log-mean', log_rmse: 2.273, log_mae: 1.769, med_ape: 89.6, cover80: 0.852 },
+        { model: 'E — D + OLS features', log_rmse: 2.186, log_mae: 1.662, med_ape: 87.1, cover80: 0.812 },
+        { model: 'F — D + logTVL slope', log_rmse: 2.104, log_mae: 1.597, med_ape: 84.6, cover80: 0.828 },
+        { model: 'G — winsorized F (this entry)', log_rmse: 2.106, log_mae: 1.604, med_ape: 86.3, cover80: 0.836 },
+        { model: 'Naive global median', log_rmse: 2.277, log_mae: null, med_ape: null, cover80: null },
+      ],
+      value_loo_rmse: 2.104,
+      value_forward_rmse: 2.245,
+      value_forward_naive_rmse: 2.601,
+      value_forward_train_n: 64,
+      value_forward_test_n: 31,
+      value_nested_rmse: 2.102,
+      odds_cv5: { log_loss: 0.595, brier: 0.201, auc: 0.753 },
+      odds_loo: { log_loss: 0.586, brier: 0.199, auc: 0.755 },
+      odds_base: { log_loss: 0.688, brier: 0.248 },
+      odds_forward: { log_loss: 0.927, brier: 0.262, auc: 0.591, base_log_loss: 0.646, base_brier: 0.227, train_n: 155, test_n: 224, mean_pred: 0.254, observed: 0.348 },
+    },
     watchlist_size: snapshot.watchlist.length,
     watchlist: [...snapshot.watchlist],
     board_size: board.length,
     early_size: early,
+    above_floor_size: aboveFloor,
+    thin_rows: thin,
     live_size: live.length,
     rows: board,
     live,

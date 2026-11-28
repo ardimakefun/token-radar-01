@@ -81,7 +81,10 @@ function writeViewPages(dashDir: string, indexHtml: string): void {
     { file: 'filtered.html', route: { view: 'filter', cat: topCat } },
   ];
   for (const v of views) {
-    const page = indexHtml.replace(marker, `<script>window.ROUTE=${JSON.stringify(v.route)};</script>\n${marker}`);
+    // The detail view hides the integrity strip (its own CSS rule): the strip
+    // costs ~400px, and without it the whole detail card fits a 1440px shot.
+    const extra = v.file === 'detail.html' ? `document.documentElement.classList.add('route-detail');` : '';
+    const page = indexHtml.replace(marker, `<script>${extra}window.ROUTE=${JSON.stringify(v.route)};</script>\n${marker}`);
     writeFileSync(join(dashDir, v.file), page);
   }
 }
@@ -103,6 +106,6 @@ for (const name of shots) {
 writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
 
 process.stdout.write(
-  `launch radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
+  `launch radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early below the floor, ${radar.above_floor_size} above the floor, ${radar.live_size} live set aside)\n` +
     `launch radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

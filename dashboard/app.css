@@ -54,7 +54,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
 .honest { font-size: 13px; color: var(--ink-faint); margin: 0 0 18px; }
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 0;
   border: 1px solid var(--line);
   border-top: none;
@@ -67,6 +67,13 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
 .method { padding: 26px 0 6px; }
 .method h2, .live h2 { font-family: var(--serif); font-size: 24px; margin: 0 0 8px; }
 .method p { color: var(--ink-soft); max-width: 900px; margin: 0 0 14px; }
+/* The integrity strip: same voice as the method section, but it stays visible
+   on routed views, so the board screenshot shows the 758 accounting too. */
+.strip { padding: 26px 0 6px; }
+.strip h2 { font-family: var(--serif); font-size: 24px; margin: 0 0 8px; }
+.strip p { color: var(--ink-soft); max-width: 900px; margin: 0 0 14px; }
+/* The detail view hides the strip so the whole detail card fits a 1440px shot. */
+html.route-detail .strip { display: none; }
 .multiples { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-bottom: 8px; }
 .multiples th, .multiples td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .multiples th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); }
