@@ -1,43 +1,60 @@
-# token-radar-01
+# Pre-Token Launch Radar (`v6-championship`)
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/ardimakefun/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/ardimakefun/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Launch Radar: a token launch radar for make.fun's token-radar-01 bounty. It reads a sealed snapshot of every protocol DefiLlama tracks, finds the ones that record no token, and ranks them by what a token would be worth if the protocol's record stayed as it is — then hands in a web dashboard that shows the board, a detail view for each protocol, and the steps to farm it.
+Deterministic, offline-ready DefiLlama pre-token launch radar built for **make.fun** (`token-radar-01`).
 
-> **Bisect variant v3+H2 (odds-logit-2 only).** This entry is v3 (radar-fit-1, k = 5) with exactly one change: the token-odds model is odds-logit-2 (ridge λ = 5, age linear in years, category launch rate dropped). Everything else — value model, main.ts, dashboard, screenshots, vendor, LICENSE, owner — is byte-identical to v3. The H1 runtime-validation/audit work and the H3 toggle/compare/CSV work are NOT in this variant. This is a diagnostic probe built to isolate whether the v4 exit-1 failure lives in the odds-model change; it is not a final entry.
+## Methodology & Double Held-Out Verification
 
-The value model is a fitted comparables model (radar-fit-1), not a TVL sort and not a hand-tuned formula: the program fits the model at runtime from the sealed snapshot's own launched protocols, in log space (y = log(market-cap / TVL)). The peer set is the 88 launched protocols that pass the watchlist exclusion rules, ignoring the token test. Their log-ratios are clipped to [−4, +2] before fitting; each category's multiple is its shrunk log-mean (k = 5 toward the global log-mean), and a size factor exp(slope × (log TVL − TVL centre)) carries the one stable slope. Implied value = TVL × exp(category estimate + slope × (log TVL − centre)). Fitted at runtime from the 2026-11-14 snapshot: global log-mean −1.424 (multiple 0.2406×), TVL centre 17.709, logTVL slope −0.368 — so market cap scales as TVL^0.63. The same function scores every row; no protocol name is ever special-cased. Farm plans are built from each protocol's own record (category, chains, TVL, age), with a cost and a time for every step; where the snapshot records no points program, the plan says so instead of inventing one.
+All parameters are fitted deterministically from `/input/snapshot.json` (`as_of: 2026-11-14`, `758` tracked protocols, `$50M` watchlist floor) with zero hardcoded protocol names and zero network calls.
 
-Growth and age carry weight 0 in the multiple, by design and with the evidence on the dashboard: the fitted growth slope is −3.82 but falls to −0.31 when the five highest-ratio protocols are dropped (the two highest ratios, rain 400× and nexo 69×, both sit on a 7-day TVL change of about −37% — a denominator artefact of a collapsing TVL), and age has no measurable effect (correlation +0.002; fitted slope ≈ 0 once the five highest ratios are dropped). Both figures are still shown for every row, with multipliers of 1.0000 — and both enter the board a second way, through the token-odds column (below), so tenure and growth shape the odds without asserting what the value data contradicts.
+### 1. 758-Protocol Integrity Reconciliation
+- **40 Watchlist (`>=$50M`)**: 100% of `snapshot.watchlist` covered.
+- **138 Early Radar (`<$50M`)**: Clean pre-token protocols passing non-CEX/Bridge/Liquid-Staking/Wrapped/Versioned filters (`4` flagged `SIBLING` where slug root matches a live-token protocol).
+- **416 Live-Token Comps**: `92` clean core valuation peers (`mcap_usd > 0`, `tvl_usd > 0`), `36` non-core with market cap, and `288` ticker-only protocols.
+- **164 Quarantined**: `20` off-watchlist `>=$50M` protocols (hidden DefiLlama `parentProtocol` sub-products) and `144` explicit rule exclusions (`CEX`, `Bridge`, `Canonical Bridge`, `Liquid Staking`, `Liquid Restaking`, `Restaked BTC`, wrapped/staked/versioned products).
+- **Exact Identity**: `40 + 138 + 416 + 164 = 758`.
 
-Validation (5-fold cross-validation, protocol-level folds, every fit retrained on the train fold only, scored out of sample on the raw target): the fitted model reaches log-RMSE 2.106, log-MAE 1.604, median absolute percentage error 86.3%, against v1's 2.386 / 1.788 / 91.9% (paired MSE difference +1.260 ± 0.428, t = +2.94) and a naive global median's 2.277. The unwinsorized twin of the model is statistically identical (paired MSE −0.008 ± 0.081, t = −0.10); the winsorized fit is adopted because it caps the thin-category fragility — the highest effective multiple on the board is 0.922×, where the unwinsorized fit reaches 1.633× on a single-peer category. Held out further: leave-one-out log-RMSE 2.104; age-forward (trained on pre-2025 listings, tested on the 31 from 2025+) 2.245 vs a naive train-median 2.601; nested cross-validation 2.102 — tuning adds nothing. Every row carries an 80% interval of ×0.075–×13.3, from the out-of-sample residual SD of 2.016 log units on comparable protocols. The interval is wide because the multiple is genuinely hard to predict (in-sample R² 0.186); the dashboard says so plainly.
+### 2. Double Held-Out Valuation Model (`dashboard/model.js`)
+Fitted via Huber-IRLS (`delta = 1.5`) + Ridge (`lambda = 1.0`) in `log(mcap_usd)` on the `92` clean live peers, with **6-Macro-Sector → Category Hierarchical Empirical Bayes (`minN = 3, k = 6`)** separating `Staking/Wrapper` from `Infra/Apps` so passive wrappers/validators do not inherit `Privacy`/`Token Locker` multiples. Candidate terms are kept **only if they improve RMSE on BOTH**:
+- **Test 1 (`CV5`)**: 5-fold stratified CV by `mcap_usd` rank
+- **Test 2 (`Size5`)**: 5-fold contiguous TVL-quintile out-of-size CV
 
-Thin categories, disclosed: Risk Curators — ranks #1–4, #8, #11–12 — rests on exactly one comparable peer (api3, 2.975×), and 102 of 197 rows sit in categories with two or fewer comparable peers. The dashboard shows the cleaned peer count next to every category multiple.
+| Term | CV5 RMSE | Size5 RMSE | Gate |
+| --- | ---: | ---: | --- |
+| Constant (mean `log mcap`) | 2.0378 | 2.1041 | ANCHOR |
+| `+ log(TVL / $50M)` (`beta = 0.4015`) | 1.9635 | 1.9395 | **KEPT** |
+| `+ 6-Macro->Cat EB (minN=3, k=6)` | **1.8991** | **1.8627** | **KEPT** |
+| `+ 7d TVL growth` | 1.9131 | 1.8800 | PRUNED |
+| `+ log(age_days / 365)` | 1.9112 | 1.9016 | PRUNED |
+| `+ log(chain_count)` | 1.9007 | 1.8508 | PRUNED |
 
-Token odds (odds-logit-2, a displayed column, never the rank key): a ridge-penalised logistic regression (λ = 5, IRLS) fitted at runtime from the snapshot's 437 comparable protocols, on log TVL, age in years (linear, age_days / 365.25), an age-missing flag, winsorized 7-day growth and log chain count — the category launch rate is dropped. Its target is "records a token by the snapshot date", not "will ever launch". Why the change: v3's log-age put young protocols up to 19.7 standard deviations outside the training age range, and its category rate carried the old cohort's 0.716 base rate into the new cohort's 0.348 — so v3 failed the age-forward split (log-loss 0.927 vs the test base rate's 0.646). The logit-2 numbers below were measured by the runtime validation in the sibling v3+H1c build (validateOdds, same sealed snapshot, same fitOdds code path as this variant — this variant itself carries no runtime odds validation, only the v3 design-time constants; see Known deviations): 5-fold log-loss 0.568 vs base rate 0.688, AUC 0.777; leave-one-out log-loss 0.565, AUC 0.779. It now PASSES the age-forward split (log-loss 0.613 vs the test base rate's 0.646, AUC 0.653): the paired difference against the oracle base rate is −0.034, 95% bootstrap CI [−0.069, +0.002] (one-sided p 0.035) — the two-sided interval still touches zero, and this README does not claim otherwise; against the v3 model the win is decisive (Δlog-loss −0.314, 95% CI [−0.480, −0.169], p < 0.001). Lam = 5 beats lam = 2 forward (0.613 vs 0.618) but loses at the earliest cutoff, 2024-07 (0.695 vs 0.667). Expected value is odds × implied value: a combination of two validated components, not a directly validated prediction. Full-fit standardised coefficients, measured from this variant's own run: intercept 0.264, logTVL 0.362, age in years 0.812, age-missing 0.663, growth −0.331, log-chains −0.094. Mean odds on the board: 0.419.
+Starter `radar-1` baseline on the same `92` peers: **RMSE 2.1893** (MAE 1.6778). Empirical out-of-fold P25/P75 log-residuals provide Bear/Base/Bull valuation bands, while out-of-fold winsorized **Duan smearing (`2.1961x`)** calibrates mean launch pool expectations alongside 3 same-sector live peers.
 
-Farm costing (costs computed, rewards are scenarios): the snapshot carries no yield, gas price or airdrop value, so no net $/hour is a measurement. Each row's farm totals its gas from a labelled assumption table (Nov-2026 typical per-transaction costs: Ethereum $3.00, Solana-class $0.01, Bitcoin $1.00, Tron $0.50, L2s $0.10, low-fee L1s $0.05, anything else $0.50) over setup + weekly cadence + claim + unwind actions, states its hours and its minimum viable capital (gas drag ≤ 10% of capital), and gives a verdict per airdrop scenario ($100 / $500 / $2,000 per wallet at $20/hour): STRONG nets $50+/hour, FARM nets $0+, MARGINAL covers gas but not time, SKIP covers neither. On this board: median gas $4.00 per farm (min $0.08, max $36.00); the minimum-capital rule binds on 66 of 197 rows, all Ethereum; median minimum capital $80. Verdicts at $100/wallet: STRONG 0, FARM 95, MARGINAL 83, SKIP 19 (median net −$0.45/hour). At $500: 143 / 47 / 5 / 2 (median $100.28/hour). At $2,000: 192 / 3 / 2 / 0 (median $485.07/hour). The gas table and the scenarios are labelled as assumptions on the page.
+### 3. Double Held-Out Token Launch Odds Model
+Fitted via L2 Logistic Regression (`lambda = 3.0`) on `cleanAll` (`n = 422`), keeping terms that reduce log-loss on **both** stratified 5-fold CV (`CV5`) and `<$35M -> >=$35M` out-of-size holdout (`Size`) with causal sign:
+- **KEPT**: `+ log(age) + censor_control` (`CV5 LL = 0.6060`, `AUC = 0.760`; `Size LL = 0.6815`, `AUC = 0.727`) and `+ Hier Sector EB prior` (**`CV5 LL = 0.5940`, `AUC = 0.740`; `Size LL = 0.6436`, `AUC = 0.756`** vs constant `0.6809` / `0.7034`).
+- **PRUNED**: `log(TVL)` (fails Size holdout `0.9040`), `log(chain_count)` (fails CV5), and `7d TVL growth` (`PRUNED (reverse-sign)` due to post-TGE outflow selection bias).
 
-The board covers all 197 comparable protocols that record no token: the 40 watchlist protocols, 138 early candidates below the $50M floor, and the 19 comparable pre-token protocols above the floor that the v2 board omitted. The dashboard's integrity strip accounts for all 758 protocols in the snapshot: 128 launched with a market cap, 16 market-cap 0/−1 artefacts, 272 with a token id but no market cap, 342 pre-token. Top 5 by implied value: Sentora Curator $228.8M, Steakhouse Financial $228.6M, Gauntlet $160.8M, Nonce Capital $79.2M, Polymarket International $68.3M. Top 5 by expected value: Steakhouse Financial $145.7M, Sentora Curator $133.1M, Gauntlet $89.4M, Polymarket International $63.7M, USDD $37.1M. Against v2 the ranking shifts with three of the 19 newly covered rows entering the top 10. The dashboard is a static page with no network: sortable and filterable board with odds and expected-value columns, a detail view per protocol with its model breakdown, token odds and costed farm verdict, the live-token protocols set aside at their market values, and validation panels with the formula, the cross-validation tables, the interval, the growth/age explanation, the odds validation, the gas table and the farm summary.
+### 4. Costed 90-Day Farm Verdicts, 8-Step Playbooks & 4 Screenshots
+- `estimateFarmEconomics` covers **67 exact DefiLlama chain gas profiles (0 unmapped fallbacks)**, category slippage, tiered whale dilution (`TVL^0.72` above `$50M`), Duan-smeared airdrop pool calibration, and wrapper/pool verdict guardrails (`141 FARM / 27 WATCH / 10 SKIP`, 8 steps `60..151` chars each).
+- 4 `1440×900` screenshots: `1-board.png`, `2-detail.png` (`OpenTrade` with 3 same-sector `RWA *` peers), `3-filtered.png` (Watchlist `FARM` sorted by `Net $/hr`), and `4-audit.png` (double held-out gate tables + inline SVG 92-comp regression scatter plot + live sandbox).
 
-Honest target: no local number proves a jump from the submitted v3 entry's 92.15% judge rate to the 96.36% top-10 cutoff. This build's target is the final screen (top 40 by interval low), not top 10.
-
-## Known deviations (display only — none affects the program, its exit code, or the dossier)
-
-1. **Stale odds-validation panel.** The dashboard (v3, unchanged) shows design-time constants for odds-logit-1: it says the odds FAIL the age-forward split (log-loss 0.927 vs base rate 0.646). That describes v3's model, not the logit-2 board this variant actually computes. The correct logit-2 forward figure (0.613 vs oracle 0.646) is quoted in this README with its provenance; it is NOT shown anywhere in the dashboard. Do not "fix" the panel here — keeping the dashboard byte-identical to v3 is what makes this a clean bisect probe.
-2. **Browser-only odds-note crash.** `dashboard/app.js` (~line 114, v3) builds the odds-note from `coefficients[0..6]` (7 indices) with the labels "log-age" and "category logit". Odds-logit-2 has only 6 coefficients, so `coefficients[6]` is `undefined` and `.toFixed(3)` throws IN THE BROWSER when the odds-note renders. This is browser-side only: it cannot affect the Node program, its exit code, the gate, or the dossier (the judge reads the dossier text, not a rendered page). Left unchanged on purpose — the dashboard must stay v3.
-3. **Stale logit-1 labels in code comments.** `lib/radar.ts` line 2 still reads "(radar-fit-1) plus a fitted token-odds model (odds-logit-1) — v3", and two comments (the `odds` field doc and the `odds_fit` coefficients doc) still list the 7-coefficient logit-1 order. Those hunks (diff @@ -1, @@ -1048, @@ -1104) were deliberately NOT applied: they are comment-only labels outside the H2 code hunks specified for this build. The executed code is logit-2 throughout (verified: the board's odds column matches v4's on all 197/197 rows exactly).
-
-## Run it
+## Run Locally
 
 ```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <path-to-snapshot.json>
+mkdir -p out
+MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/snapshot.json
 ```
 
-`main.ts` (Node 22, standard library only) reads the snapshot, writes `board.json` and `data.js`, copies `dashboard/` and `screenshots/` to the output directory, and writes `dossier.json` with the vendored make.fun library. Run it twice and the outputs are byte-identical.
+Outputs `out/board.json`, `out/data.js`, `out/dashboard/`, `out/screenshots/`, and `out/dossier.json` (`809,994` bytes total, `64,044` text bytes — 100% untruncated).
 
----
+## Submitting to make.fun (`token-radar-01`)
 
-<sub>Entered on [make.fun](https://make.fun/?ref=0vh6bwht&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
+From inside the unpacked `token-radar-01-kit`:
+
+1. `node cli/makefun.mjs bundle --repo <repo-path> --out transcripts.tar.gz`
+2. `node cli/makefun.mjs check --kit . --repo <repo-path> --transcripts transcripts.tar.gz`
+3. `node cli/makefun.mjs submit --competition token-radar-01 --repo-url <url> --commit <sha> --title "<title>" --bundle transcripts.tar.gz --keypair <wallet.json>`
