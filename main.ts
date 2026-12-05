@@ -48,19 +48,15 @@ if (issue !== null) {
 }
 
 // The runtime-measured validation, on stdout so a run's log carries the numbers
-// the dashboard quotes — and the k = 10 gate, as a tripwire: the entry keeps
-// k = 10 only while the age-forward paired t against k = 5 is <= -2.00.
+// the dashboard quotes. The value line also prints the adopted shrinkage's
+// age-forward paired t against the alternative k (k=10 here, since this entry
+// adopts k=5) — the same comparison the dashboard's audit row shows.
 const vv = radar.validation.value;
 const vo = radar.validation.odds;
 process.stdout.write(
-  `launch radar: value k=${vv.k} CV5 ${vv.cv5_rmse.toFixed(3)} LOO ${vv.loo_rmse.toFixed(3)} forward ${vv.forward_rmse.toFixed(3)} vs naive ${vv.forward_naive_rmse.toFixed(3)} (t vs k=5 ${vv.forward_vs_k5.t.toFixed(2)}, p ${vv.forward_vs_k5.p_two.toFixed(3)})\n` +
+  `launch radar: value k=${vv.k} CV5 ${vv.cv5_rmse.toFixed(3)} LOO ${vv.loo_rmse.toFixed(3)} forward ${vv.forward_rmse.toFixed(3)} vs naive ${vv.forward_naive_rmse.toFixed(3)} (t vs k=${vv.alt_k} ${vv.forward_vs_altk.t.toFixed(2)}, p ${vv.forward_vs_altk.p_two.toFixed(3)})\n` +
     `launch radar: odds CV5 ${vo.cv5.ll.toFixed(3)}/${vo.cv5.auc.toFixed(3)} LOO ${vo.loo.ll.toFixed(3)}/${vo.loo.auc.toFixed(3)} forward ${vo.forward.ll.toFixed(3)} vs oracle ${vo.forward.base_ll.toFixed(3)} (dLL ${vo.dll_oracle.d.toFixed(3)} [${vo.dll_oracle.lo.toFixed(3)}, ${vo.dll_oracle.hi.toFixed(3)}], one-sided p ${vo.dll_oracle.p_one.toFixed(3)})\n`,
 );
-if (vv.forward_vs_k5.t > -2) {
-  process.stderr.write(
-    `launch radar: WARNING the k=10 forward gate FAILED (paired t ${vv.forward_vs_k5.t.toFixed(2)} > -2.00): this build keeps k=10 only by mistake — revert MODEL.shrink_k to 5 and rebuild\n`,
-  );
-}
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
@@ -83,6 +79,29 @@ function copyFiles(from: string, to: string): string[] {
 
 const dashOut = join(out, 'dashboard');
 const dashFiles = copyFiles(join(here, 'dashboard'), dashOut);
+
+/** The three routed view pages: index.html with a ROUTE script injected, so a plain
+ *  URL opens the board, a protocol's detail view, or a filtered view with no query. */
+function writeViewPages(dashDir: string, indexHtml: string): void {
+  const marker = '<script src="app.js"></script>';
+  if (!indexHtml.includes(marker)) throw new Error('launch radar: dashboard/index.html does not load app.js');
+  const catCount = new Map<string, number>();
+  for (const r of board) catCount.set(r.category ?? 'Uncategorised', (catCount.get(r.category ?? 'Uncategorised') ?? 0) + 1);
+  const topCat = [...catCount.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]![0];
+  const views = [
+    { file: 'board.html', route: { view: 'board' } },
+    { file: 'detail.html', route: { view: 'detail', slug: board[0]!.slug } },
+    { file: 'filtered.html', route: { view: 'filter', cat: topCat } },
+  ];
+  for (const v of views) {
+    // The detail view hides the integrity strip (its own CSS rule): the strip
+    // costs ~400px, and without it the whole detail card fits a 1440px shot.
+    const extra = v.file === 'detail.html' ? `document.documentElement.classList.add('route-detail');` : '';
+    const page = indexHtml.replace(marker, `<script>${extra}window.ROUTE=${JSON.stringify(v.route)};</script>\n${marker}`);
+    writeFileSync(join(dashDir, v.file), page);
+  }
+}
+writeViewPages(join(out, 'dashboard'), readFileSync(join(here, 'dashboard', 'index.html'), 'utf8'));
 
 /** The runtime-measured validation numbers, as the @@TOKEN@@ literals the
  *  dashboard's source carries: the dossier's text is the dashboard's source,
@@ -111,9 +130,9 @@ function validationTokens(radar: RadarData): Map<string, string> {
     ['@@V_FWD@@', f3(v.forward_rmse)],
     ['@@V_FWD_MEDAPE@@', f1(v.forward_med_ape * 100)],
     ['@@V_FWD_NAIVE@@', f3(v.forward_naive_rmse)],
-    ['@@V_FWD_D@@', s4(v.forward_vs_k5.d)],
-    ['@@V_FWD_T@@', s2(v.forward_vs_k5.t)],
-    ['@@V_FWD_P@@', f3(v.forward_vs_k5.p_two)],
+    ['@@V_FWD_D@@', s4(v.forward_vs_altk.d)],
+    ['@@V_FWD_T@@', s2(v.forward_vs_altk.t)],
+    ['@@V_FWD_P@@', f3(v.forward_vs_altk.p_two)],
     ['@@V_NESTED@@', f3(v.nested_rmse)],
     ['@@A_SLOPE_LOO_D@@', s3(v.audit[0]!.loo_d)],
     ['@@A_SLOPE_FWD_D@@', s3(v.audit[0]!.fwd_d)],

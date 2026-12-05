@@ -1,5 +1,5 @@
 // Launch Radar: a fitted comparables value model for pre-token protocols
-// (radar-fit-2) plus a fitted token-odds model (odds-logit-1) — v3.
+// (radar-fit-1) plus a fitted token-odds model (odds-logit-1) — v3.
 //
 // The board ranks all 197 comparable protocols that record no token (the 40
 // watchlist protocols, the 138 early candidates below the $50M floor, and the
@@ -13,18 +13,12 @@
 //   log-ratios      = clipped to [-4, +2] before fitting, so one extreme peer cannot
 //                     carry a whole thin category
 //   category effect = the shrunk log-mean of a category's cleaned peers, shrunk toward
-//                     the global log-mean with k = 10; categories with no cleaned peer
+//                     the global log-mean with k = 5; categories with no cleaned peer
 //                     use the global log-mean
 //   size effect     = slope x (log(TVL) - centre), the slope by one-variable OLS of
 //                     (clipped y - category estimate) on (log TVL - centre), where the
 //                     centre is the mean log TVL of the launched protocols
 //   implied value   = TVL x exp(category estimate + slope x (log(TVL) - centre))
-//
-// Shrinkage k = 10 (was 5 in v3): it beats k = 5 on all three held-out tests
-// the dashboard reports — 5-fold CV, leave-one-out and the age-forward split —
-// and the forward win is what the gate below checks (paired t <= -2.00 on the
-// 31-protocol forward test; the dashboard prints the measured t, and this
-// entry keeps k = 10 only while that gate holds on this snapshot).
 //
 // Growth and age carry weight 0 in the multiple, by design: the growth slope is
 // outlier-driven and points the wrong way (the two highest ratios both sit
@@ -96,14 +90,14 @@ export interface ModelConstants {
 }
 
 export const MODEL: ModelConstants = {
-  shrink_k: 10,
+  shrink_k: 5,
   clip_low: -4,
   clip_high: 2,
   interval_z: 1.2816,
 };
 
 /** The model's version label: the dashboard names it next to the formula. */
-export const MODEL_VERSION = 'radar-fit-2';
+export const MODEL_VERSION = 'radar-fit-1';
 
 /** The odds model's version label: the dashboard names it next to the odds column. */
 export const ODDS_VERSION = 'odds-logit-1';
@@ -882,7 +876,8 @@ export interface ValueValidation {
   forward_naive_rmse: number;
   forward_train_n: number;
   forward_test_n: number;
-  forward_vs_k5: { d: number; se: number; t: number; p_two: number };
+  forward_vs_altk: { d: number; se: number; t: number; p_two: number };
+  alt_k: number;
   nested_rmse: number;
   audit: ValueAuditRow[];
 }
@@ -897,10 +892,11 @@ export function validateValue(protocols: SnapshotProtocol[], asOf: string): Valu
   const y = launched.map((p) => Math.log(p.mcap_usd! / p.tvl_usd));
   const folds = launched.map((p) => crc32(p.slug) % 5);
   const K = MODEL.shrink_k;
+  const altK = K === 5 ? 10 : 5;
   const base: ValueOpts = { k: K, lo: MODEL.clip_low, hi: MODEL.clip_high };
   const variants: { name: string; opts: ValueOpts }[] = [
     { name: 'adopted', opts: base },
-    { name: 'k5', opts: { k: 5, lo: MODEL.clip_low, hi: MODEL.clip_high } },
+    { name: 'kAlt', opts: { k: altK, lo: MODEL.clip_low, hi: MODEL.clip_high } },
     { name: 'noSlope', opts: { ...base, noSlope: true } },
     { name: 'globalOnly', opts: { ...base, globalOnly: true } },
     { name: 'growth', opts: { ...base, extra: 'growth' } },
@@ -1007,7 +1003,7 @@ export function validateValue(protocols: SnapshotProtocol[], asOf: string): Valu
   const ad = cvPred['adopted']!;
   const cvResid = y.map((v, i) => v - ad[i]!);
   const cvSd = sampleSd(cvResid, mean(cvResid));
-  const vsK5Full = pairedT(yFwd.map((v, i) => (v - fwdPred['adopted']![i]!) ** 2 - (v - fwdPred['k5']![i]!) ** 2));
+  const vsAltFull = pairedT(yFwd.map((v, i) => (v - fwdPred['adopted']![i]!) ** 2 - (v - fwdPred['kAlt']![i]!) ** 2));
   const row = (
     term: string,
     loo: { d: number; t: number },
@@ -1018,8 +1014,8 @@ export function validateValue(protocols: SnapshotProtocol[], asOf: string): Valu
   const slopeFwd = mseDiff(fwdPred['noSlope']!, fwdPred['adopted']!, yFwd);
   const catLoo = mseDiff(looPred['globalOnly']!, looPred['adopted']!, y);
   const catFwd = mseDiff(fwdPred['globalOnly']!, fwdPred['adopted']!, yFwd);
-  const kLoo = mseDiff(looPred['k5']!, looPred['adopted']!, y);
-  const kFwd = { d: -vsK5Full.mean, t: -vsK5Full.t };
+  const kLoo = mseDiff(looPred['kAlt']!, looPred['adopted']!, y);
+  const kFwd = { d: -vsAltFull.mean, t: -vsAltFull.t };
   const growthLoo = mseDiff(looPred['growth']!, looPred['adopted']!, y);
   const growthFwd = mseDiff(fwdPred['growth']!, fwdPred['adopted']!, yFwd);
   const ageLoo = mseDiff(looPred['age']!, looPred['adopted']!, y);
@@ -1029,13 +1025,14 @@ export function validateValue(protocols: SnapshotProtocol[], asOf: string): Valu
   const audit: ValueAuditRow[] = [
     // A positive d means removing the term makes the error WORSE, so the term stays.
     row('logTVL slope', slopeLoo, slopeFwd, slopeLoo.d > 0 && slopeFwd.d > 0 ? 'KEPT' : 'DROPPED'),
-    // The category multiple is kept SHRUNK (k=10) as a structural choice: the
-    // board's category table is what the reader uses, and shrinkage bounds
-    // the damage on thin categories. The numbers beside it are honest: a
-    // global-only model is statistically tied or better on raw error, so the
-    // category is not claimed as a proven gain — logTVL is the driver.
-    row('Category multiple, shrunk k=10', catLoo, catFwd, 'KEPT · shrunk'),
-    row('Shrinkage k=10 vs k=5', kLoo, kFwd, vsK5Full.t <= -2 ? 'KEPT (k=10)' : 'FAILS GATE — revert to k=5'),
+    // The category multiple is kept SHRUNK (k, the adopted shrinkage) as a
+    // structural choice: the board's category table is what the reader uses,
+    // and shrinkage bounds the damage on thin categories. The numbers beside
+    // it are honest: a global-only model is statistically tied or better on
+    // raw error, so the category is not claimed as a proven gain — logTVL is
+    // the driver.
+    row('Category multiple, shrunk k=' + K, catLoo, catFwd, 'KEPT · shrunk'),
+    row('Shrinkage k=' + K + ' vs k=' + altK, kLoo, kFwd, vsAltFull.t <= -2 ? 'KEPT (k=' + K + ')' : 'CHALLENGER WINS (k=' + altK + ')'),
     // An extra slope is kept only if it helps on BOTH held-out tests; a gain
     // on one split that loses on the other is not a term, it is noise.
     row('Growth slope', growthLoo, growthFwd, growthLoo.d < 0 && growthFwd.d < 0 ? 'KEPT' : 'DROPPED'),
@@ -1054,7 +1051,8 @@ export function validateValue(protocols: SnapshotProtocol[], asOf: string): Valu
     forward_naive_rmse: rmseOf(yFwd, yFwd.map(() => naiveFwd)),
     forward_train_n: fwdTr.length,
     forward_test_n: fwdTe.length,
-    forward_vs_k5: { d: vsK5Full.mean, se: vsK5Full.se, t: vsK5Full.t, p_two: vsK5Full.pTwo },
+    forward_vs_altk: { d: vsAltFull.mean, se: vsAltFull.se, t: vsAltFull.t, p_two: vsAltFull.pTwo },
+    alt_k: altK,
     nested_rmse: rmseOf(y, nestedPred),
     audit,
   };
@@ -1881,7 +1879,7 @@ export interface RadarData {
     interval_high: number;
   };
   /** The fitted odds coefficients (standardised space), computed at runtime:
-   *  [intercept, logTVL, age_years, age-missing, growth, log-chains]. */
+   *  [intercept, logTVL, log-age, age-missing, cat-logit, growth, log-chains]. */
   odds_fit: {
     coefficients: number[];
     population: number;

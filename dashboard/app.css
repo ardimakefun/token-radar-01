@@ -71,6 +71,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
 .strip { padding: 26px 0 6px; }
 .strip h2 { font-family: var(--serif); font-size: 24px; margin: 0 0 8px; }
 .strip p { color: var(--ink-soft); max-width: 900px; margin: 0 0 14px; }
+/* The detail view hides the strip so the whole detail card fits a 1440px shot. */
+html.route-detail .strip { display: none; }
 .strip-kpis .stat b { font-size: 24px; }
 .strip-kpis .stat span { font-size: 12px; }
 .multiples { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-bottom: 8px; }
@@ -101,13 +103,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
 .control input:focus, .control select:focus { outline: 2px solid var(--signal); outline-offset: 1px; }
 .rowcount { margin: 0 0 0 auto; font-size: 13.5px; color: var(--ink-soft); align-self: center; }
 .board-wrap { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.board { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-.board th, .board td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-/* Protocol cell: name on its own line, category + chains below it. */
-.board .name { display: block; font-weight: 600; }
-.board .sub { display: block; font-size: 12.5px; color: var(--ink-soft); }
-/* The board view keeps the 758 strip but drops its paragraph, so more rows fit. */
-body.view-board .strip p { display: none; }
+.board { width: 100%; border-collapse: collapse; font-size: 14px; }
+.board th, .board td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .board thead th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); background: #f3ecdc; }
 .board th.sortable { cursor: pointer; }
 .board th.sortable:hover { color: var(--signal); }
@@ -176,14 +173,14 @@ body.view-board .strip p { display: none; }
 .cv th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); }
 .cv td.num, .cv th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .cv tr.adopted td { background: var(--signal-soft); }
-/* A routed view hides the sections it is not showing, so the view it names sits
-   at the top with no scrolling. The validation view is the exception: it hides
-   everything EXCEPT .validation, so the audit and the held-out numbers are
-   what the screenshot shows. */
-body:is(.view-board,.view-filter,.view-detail) :is(.hero,#stats,.method,.validation) { display: none; }
-body.view-detail :is(.strip,.controls,.board-wrap,.board-note,.live,.foot) { display: none; }
+/* A routed view (board / detail / filter) hides the intro, so the view sits at the top. */
+body.routed .hero, body.routed .stats, body.routed .method, body.routed .validation { display: none; }
+body.routed .controls { margin-top: 0; border-top: none; padding-top: 18px; }
+/* The validation view hides everything except .validation, so the audit and
+   the held-out numbers are what the screenshot shows; the tables are
+   tightened to fit one 1440px-tall shot. (No routed board/detail/filter
+   view rules here: this variant keeps v3's routed views.) */
 body.view-validation :is(.hero,#stats,.method,.strip,.controls,.board-wrap,.board-note,.detail,.live,.foot,.growth-sub,.farm-sub) { display: none; }
-body:is(.view-board,.view-filter) .controls { margin-top: 0; border-top: none; padding-top: 18px; }
 body.view-validation .validation { border-top: none; margin-top: 0; padding-top: 14px; }
 body.view-validation .topbar, body.view-validation #validation > p:first-of-type, body.view-validation #audit-intro { display: none; }
 /* The validation screenshot must fit the audit, value and odds evidence in
