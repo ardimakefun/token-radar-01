@@ -34,7 +34,6 @@
     if (r.chains.length <= 3) return r.chains.join(', ');
     return r.chains.slice(0, 3).join(', ') + ' +' + (r.chains.length - 3) + ' more';
   }
-  function signed(n, digits) { return (n >= 0 ? '+' : '') + n.toFixed(digits); }
 
   /* Header, stats, footer. */
   document.getElementById('top-meta').textContent =
@@ -50,14 +49,15 @@
     stat(D.live_size, 'Live-token protocols set aside');
   function stat(b, label) { return '<div class="stat"><b>' + esc(b) + '</b><span>' + esc(label) + '</span></div>'; }
 
-  /* Integrity strip: five numbers, one horizontal line, every protocol accounted for. */
+  /* Integrity strip: every protocol in the snapshot, accounted for. */
   var ig = D.integrity;
-  document.getElementById('strip-kpis').innerHTML =
-    stat(ig.launched_mcap, 'Launched, market cap over $0') +
-    stat(ig.mcap_zero_artefacts, 'Market-cap 0 / −1 artefacts') +
-    stat(ig.token_id_no_mcap, 'Token id, no market cap') +
-    stat(ig.pre_token, 'Pre-token') +
-    stat(ig.total, 'All protocols in the snapshot');
+  document.querySelector('#strip-table tbody').innerHTML =
+    stripRow('Launched, market cap over $0', ig.launched_mcap, 'Valued by the market, never by the model; the top 20 are set aside below.') +
+    stripRow('Market-cap 0 / −1 artefacts', ig.mcap_zero_artefacts, 'DefiLlama placeholders, excluded from fitting and from the board.') +
+    stripRow('Token id, no market cap', ig.token_id_no_mcap, 'Record a token but no market cap; excluded from fitting and from the board.') +
+    stripRow('Pre-token', ig.pre_token, 'Record no token at all; ' + D.board_size + ' of them are comparable and ranked on the board.') +
+    '<tr><td><b>All protocols in the snapshot</b></td><td class="num"><b>' + ig.total + '</b></td><td>' + ig.launched_mcap + ' + ' + ig.mcap_zero_artefacts + ' + ' + ig.token_id_no_mcap + ' + ' + ig.pre_token + ' = ' + ig.total + '</td></tr>';
+  function stripRow(label, n, what) { return '<tr><td>' + esc(label) + '</td><td class="num">' + n + '</td><td>' + esc(what) + '</td></tr>'; }
 
   /* Fitted numbers, computed at runtime from the sealed snapshot. */
   var fit = D.fit;
@@ -78,56 +78,40 @@
   /* The long explanatory paragraphs live here, not in the HTML: the page is
      copied four ways into the dossier, so text in the script is read once. */
   function setText(id, s) { var el = document.getElementById(id); if (el) el.textContent = s; }
-  setText('method-text', 'Implied value = TVL × shrunk category multiple × size factor. The category multiple is the shrunk log-mean of market-cap / TVL over the cleaned comparable peers in that category — log-ratios clipped to [−4, +2], shrunk toward the global log-mean with k = @@V_K@@ — and the size factor is exp(slope × (log TVL − TVL centre)). Both are fitted at runtime from the sealed snapshot’s own launched protocols, not set by hand. The same function scores every row; no protocol name is ever special-cased.');
+  setText('method-text', 'Implied value = TVL × shrunk category multiple × size factor. The category multiple is the shrunk log-mean of market-cap / TVL over the cleaned comparable peers in that category — log-ratios clipped to [−4, +2], shrunk toward the global log-mean with k = 5 — and the size factor is exp(slope × (log TVL − TVL centre)). Both are fitted at runtime from the sealed snapshot’s own launched protocols, not set by hand. The same function scores every row; no protocol name is ever special-cased.');
   setText('strip-note', 'The snapshot holds 758 protocols. The strip below accounts for all of them — nothing is silently left out. The board ranks the pre-token group; the live-token group is set aside at its market values below.');
-  setText('audit-intro', 'Δ is the challenger’s held-out error minus the adopted model’s: positive means the adopted choice is better, negative means the challenger wins. LOO refits the model 128 times (value) or 437 times (odds); forward trains on pre-2025 listings and tests on 2025+. A term is kept only if it wins on held-out tests — never on an in-sample fit.');
-  setText('audit-note', 'Read it straight. The logTVL slope is the value model’s engine: removing it costs ΔMSE @@A_SLOPE_LOO_D@@ leave-one-out and @@A_SLOPE_FWD_D@@ forward. The category multiple does not beat a global-only model on held-out error (LOO @@A_CAT_LOO_D@@, forward @@A_CAT_FWD_D@@) — it is kept shrunk (k = @@V_K@@), not claimed as a proven gain, because the board’s category table is what the reader uses and the shrinkage bounds thin-category damage. Shrinkage k = @@V_K@@ is a variance-stabilising regularisation, not a proven gain: forward it trails k = 10 by ΔMSE @@V_FWD_D@@ (paired t @@V_FWD_T@@, two-sided p @@V_FWD_P@@ — above 0.05) and leave-one-out is a near-tie (see the audit row above), so k = @@V_K@@ is kept as the conservative choice and the dashboard does not claim it beats k = 10. On odds, linear age is the whole fix (forward Δlog-loss @@A_AGEODDS_FWD_DLL@@) and the category rate stays dropped (forward @@A_CATODDS_FWD_DLL@@ against adding it back). Nothing here was kept on an in-sample fit — every number on this page was computed at runtime by the program that built the board, from the sealed snapshot only.');
-  setText('interval-note', 'Every row carries an 80% interval of ×' + fit.interval_low.toFixed(3) + '–×' + fit.interval_high.toFixed(1) + ' around its implied value, from the out-of-sample residual SD of ' + fit.interval_sd.toFixed(3) + ' log units on comparable protocols. The interval is wide because the multiple is genuinely hard to predict: log(market-cap / TVL) spans 14 log-units across launched protocols, and the features jointly explain little. The interval is honesty about that, not precision.');
-  setText('odds-intro', 'The odds column is a ridge-penalised logistic regression (odds-logit-2) fitted at runtime from the snapshot’s 437 comparable protocols, on log TVL, age in years (linear), an age-missing flag, winsorized 7-day growth and log chain count. Its target is “records a token by the snapshot date” — not “will ever launch”: young protocols without a token may launch later, so the odds read as a propensity at a comparable age. Expected value is odds × implied value: a combination of two validated components, not a directly validated prediction. The odds never decide the rank.');
-
-  /* Validation tables, from the runtime-measured validation in the data. */
-  var val = D.validation;
-  var vv = val.value;
-  var vo = val.odds;
-  function numCell(v, digits) { return '<td class="num">' + (v == null ? '—' : v.toFixed(digits)) + '</td>'; }
-  document.getElementById('audit-value-body').innerHTML = vv.audit.map(function (a) {
-    return '<tr><td>' + esc(a.term) + '</td><td class="num">' + signed(a.loo_d, 3) + ' (' + signed(a.loo_t, 2) + ')</td><td class="num">' + signed(a.fwd_d, 3) + ' (' + signed(a.fwd_t, 2) + ')</td><td>' + esc(a.decision) + '</td></tr>';
-  }).join('');
-  document.getElementById('audit-odds-body').innerHTML = vo.audit.map(function (a) {
-    return '<tr><td>' + esc(a.term) + '</td><td class="num">' + signed(a.cv5_dll, 3) + ' (' + signed(a.cv5_t, 2) + ')</td><td class="num">' + signed(a.fwd_dll, 3) + ' (' + signed(a.fwd_t, 2) + ')</td><td>' + esc(a.decision) + '</td></tr>';
-  }).join('');
-  document.getElementById('value-body').innerHTML =
-    '<tr><td><b>5-fold CV, this entry (k = ' + vv.k + ')</b></td>' + numCell(vv.cv5_rmse, 3) + '<td class="num">' + (vv.cv5_med_ape * 100).toFixed(1) + '%</td>' + numCell(vv.cv5_cover80, 3) + '</tr>' +
-    '<tr><td>5-fold CV, naive (train median)</td>' + numCell(vv.cv5_naive_rmse, 3) + '<td class="num">—</td><td class="num">—</td></tr>' +
-    '<tr><td>Leave-one-out (128 fits)</td>' + numCell(vv.loo_rmse, 3) + '<td class="num">—</td><td class="num">—</td></tr>' +
-    '<tr><td>Age-forward (trained pre-2025, tested on the ' + vv.forward_test_n + ' from 2025+)</td>' + numCell(vv.forward_rmse, 3) + '<td class="num">' + (vv.forward_med_ape * 100).toFixed(1) + '%</td><td class="num">—</td></tr>' +
-    '<tr><td>Age-forward naive (train median)</td>' + numCell(vv.forward_naive_rmse, 3) + '<td class="num">—</td><td class="num">—</td></tr>';
-  setText('value-note', 'The fitted model beats the naive global median out of sample (5-fold log-RMSE @@V_CV5@@ vs @@V_CV5_NAIVE@@; median APE @@V_CV5_MEDAPE@@%, 80% cover @@V_CV5_COVER@@%) and travels forward in time: age-forward @@V_FWD@@ vs naive @@V_FWD_NAIVE@@ (train ' + vv.forward_train_n + ', test ' + vv.forward_test_n + '). Shrinkage k = @@V_K@@ is a variance-stabilising regularisation: forward ΔMSE @@V_FWD_D@@ (paired t @@V_FWD_T@@, two-sided p @@V_FWD_P@@ — above 0.05; leave-one-out a near-tie), so k = @@V_K@@ is not claimed as a proven improvement over k = 10.');
-  var rc = D.category_multiples.filter(function (c) { return c.category === 'Risk Curators'; })[0];
-  var rcRanks = D.rows.filter(function (r) { return r.category === 'Risk Curators'; }).slice(0, 6).map(function (r) { return '#' + r.rank; }).join(', ');
-  setText('thin-note', 'Thin categories: Risk Curators — ranks ' + rcRanks + ' — rests on exactly one comparable peer (api3, ' + (rc ? rc.multiple.toFixed(3) : '—') + '×), and ' + D.thin_rows + ' of ' + D.board_size + ' rows sit in categories with two or fewer comparable peers. Shrinkage (k = @@V_K@@) and winsorizing bound the damage, but the peer count next to every multiple above is the honest view of it.');
-  var gA = vv.audit.filter(function (a) { return a.term.toLowerCase().indexOf('growth') !== -1; })[0];
-  var ageA = vv.audit.filter(function (a) { return a.term.toLowerCase().indexOf('age') !== -1; })[0];
-  setText('growth-note', 'Seven-day growth and tenure are shown for every row, but both multipliers are 1.0000. The held-out audit above is the evidence: adding growth makes held-out error worse (LOO ΔMSE ' + signed(gA.loo_d, 3) + ', forward ' + signed(gA.fwd_d, 3) + '), and so does adding age (LOO ' + signed(ageA.loo_d, 3) + ', forward ' + signed(ageA.fwd_d, 3) + '). The fitted growth slope is large and negative but collapses toward zero when the five highest-ratio protocols are dropped — the two highest ratios (rain 400×, nexo 69×) both sit on a 7-day TVL change of about −37%, a denominator artefact of a collapsing TVL. Age has no measurable effect: its correlation with the log-ratio is +0.002, and its fitted slope is ≈ 0 once the five highest ratios are dropped. Both figures still enter the board — through the odds column, fitted as launch predictors.');
-  var of = vo.forward;
-  var baseRate = D.odds_fit.has_token / D.odds_fit.population;
-  var baseLl = -(baseRate * Math.log(baseRate) + (1 - baseRate) * Math.log(1 - baseRate));
-  var baseBr = baseRate * (1 - baseRate);
-  document.getElementById('odds-body').innerHTML =
-    oddsRow('5-fold CV (protocol folds)', vo.cv5) +
-    oddsRow('Leave-one-out (' + D.odds_fit.population + ' fits)', vo.loo) +
-    '<tr><td>Base rate (no model)</td>' + numCell(baseLl, 3) + numCell(baseBr, 3) + '<td class="num">0.500</td></tr>' +
-    oddsRow('Age-forward (listed before 2025 → 2025 or later)', of) +
-    '<tr><td>Age-forward base rate (oracle)</td>' + numCell(of.base_ll, 3) + numCell(of.base_brier, 3) + '<td class="num">0.500</td></tr>';
-  function oddsRow(label, v) {
-    return '<tr><td>' + esc(label) + '</td>' + numCell(v.ll, 3) + numCell(v.brier, 3) + numCell(v.auc, 3) + '</tr>';
-  }
-  setText('odds-note', 'The odds now PASS the age-forward split they failed in v3: trained pre-2025 (n=@@O_FWD_TRAIN@@), tested 2025+ (n=@@O_FWD_TEST@@), log-loss @@O_FWD_LL@@ beats the test base rate’s @@O_FWD_BASE_LL@@ (AUC @@O_FWD_AUC@@, 95% CI [@@O_FWD_AUCLO@@, @@O_FWD_AUCHI@@]; mean predicted odds @@O_FWD_MEANP@@ vs observed rate @@O_FWD_OBS@@). Against the oracle base rate — the test set’s own mean, which cheats by using the test labels — the paired difference is @@O_DLL_ORACLE@@, 95% bootstrap CI [@@O_DLL_ORACLE_LO@@, @@O_DLL_ORACLE_HI@@] (P(difference < 0) = @@O_DLL_ORACLE_PLT0@@%, one-sided p @@O_DLL_ORACLE_P1@@): the two-sided interval still touches zero, so this is a win on the point estimate and the one-sided test, not on the two-sided 95% interval, and the dashboard does not claim otherwise. Against the v3 model the win is decisive (Δlog-loss @@O_DLL_V3@@, 95% CI [@@O_DLL_V3_LO@@, @@O_DLL_V3_HI@@], p @@O_DLL_V3_P@@). Lam = 5 beats lam = 2 forward (@@O_FWD_LL@@ vs @@O_LAM2_FWD_LL@@) and calibrates the forward mean exactly. Full-fit standardised coefficients: intercept @@O_COEF_INT@@, logTVL @@O_COEF_TVL@@, age in years @@O_COEF_AGE@@, age-missing @@O_COEF_MISS@@, growth @@O_COEF_GROWTH@@, log-chains @@O_COEF_CHAINS@@. Mean odds on the board: @@O_MEAN_ODDS@@. Cause of the v3 failure, fixed here: log-age put young protocols up to 19.7 standard deviations outside the training age range, and the category rate carried the old cohort’s 0.716 base rate into the new cohort’s 0.348. The snapshot carries no launch dates, so no true calendar walk-forward is possible — that is why the odds are a displayed column, never the rank key.');
-  document.getElementById('cutoff-body').innerHTML = vo.cutoffs.map(function (c) {
-    return '<tr><td>' + esc(c.cutoff) + '</td><td class="num">' + c.train_n + ' / ' + c.test_n + '</td><td class="num">' + c.obs.toFixed(3) + '</td><td class="num">' + c.ll.toFixed(3) + '</td><td class="num">' + c.oracle_ll.toFixed(3) + '</td><td class="num">' + c.v3_ll.toFixed(3) + '</td></tr>';
-  }).join('');
-  setText('cutoff-note', 'The model beats the oracle base rate on the point estimate at three of the four cutoffs (2025-01: @@O_FWD_LL@@ vs @@O_FWD_BASE_LL@@; 2025-07: @@O_CUT_202507_LL@@ vs @@O_CUT_202507_ORACLE@@; 2026-01: @@O_CUT_202601_LL@@ vs @@O_CUT_202601_ORACLE@@) and LOSES at the earliest one (2024-07: @@O_CUT_202407_LL@@ vs @@O_CUT_202407_ORACLE@@) — lam = 5 is worse than lam = 2 there (0.695 vs 0.667), so the lam = 5 choice is for the main 2025-01 cutoff and its calibration, not a uniform win. It beats the v3 model at every cutoff.');
+  setText('interval-note', 'Every row carries an 80% interval of ×0.075–×13.3 around its implied value, from the out-of-sample residual SD of 2.016 log units on comparable protocols. The interval is wide because the multiple is genuinely hard to predict: log(market-cap / TVL) spans 14 log-units across launched protocols, and the features jointly explain little (in-sample R² 0.186). The interval is honesty about that, not precision.');
+  setText('growth-note', 'Seven-day growth and tenure are shown for every row, but both multipliers are 1.0000. The fitted evidence: the growth slope is −3.82, but it falls to −0.31 when the five highest-ratio protocols are dropped — the two highest ratios (rain 400×, nexo 69×) both have a 7-day TVL change of about −37%, a denominator artefact of a collapsing TVL. Age has no measurable effect: its correlation with the log-ratio is +0.002, and its fitted slope is ≈ 0 once the five highest ratios are dropped. Both figures still enter the board — through the odds column, fitted as launch predictors.');
+  setText('odds-intro', 'The odds column is a ridge-penalised logistic regression (odds-logit-1) fitted at runtime from the snapshot’s 437 comparable protocols, on log TVL, log age, an age-missing flag, the shrunk category launch rate, winsorized 7-day growth and log chain count. Its target is “records a token by the snapshot date” — not “will ever launch”: young protocols without a token may launch later, so the odds read as a propensity at a comparable age. Expected value is odds × implied value: a combination of two validated components, not a directly validated prediction. The odds never decide the rank.');
   setText('farm-intro', 'The snapshot carries no yield, no gas price and no airdrop value, so no net $/hour on this page is a measurement. The cost side is computed from a labelled gas assumption table (Nov-2026 typical per-transaction costs); the reward side is three per-wallet airdrop scenarios ($100 / $500 / $2,000) at $20/hour. A row’s verdict band: STRONG nets $50+/hour, FARM nets $0+, MARGINAL covers gas but not time, SKIP covers neither.');
+
+  /* Validation tables, from the design-time constants in the data (same sealed
+     snapshot as the runtime fit) plus the runtime-fitted odds coefficients. */
+  var val = D.validation;
+  function numCell(v, digits) { return '<td class="num">' + (v == null ? '—' : v.toFixed(digits)) + '</td>'; }
+  document.getElementById('cv-body').innerHTML = val.value_cv.map(function (m, i) {
+    var adopted = m.model.indexOf('(this entry)') >= 0;
+    return '<tr' + (adopted ? ' class="adopted"' : '') + '><td>' + (adopted ? '<b>' + esc(m.model) + '</b>' : esc(m.model)) + '</td>' +
+      numCell(m.log_rmse, 3) + numCell(m.log_mae, 3) +
+      '<td class="num">' + (m.med_ape == null ? '—' : m.med_ape.toFixed(1) + '%') + '</td>' +
+      '<td class="num">' + (m.cover80 == null ? '—' : m.cover80.toFixed(3)) + '</td></tr>';
+  }).join('');
+  document.getElementById('cv-note').textContent =
+    'The fitted model beats v1 out of sample (log-RMSE 2.106 vs 2.386; paired MSE difference +1.260 ± 0.428, t = +2.94) and beats the naive global median (2.277). Model F is statistically identical (paired MSE −0.008 ± 0.081, t = −0.10); G is adopted because winsorizing caps thin-category fragility (highest effective multiple 0.922× vs 1.633× unwinsorized on a single-peer category). Held out further: leave-one-out ' + val.value_loo_rmse.toFixed(3) + '; age-forward (trained on pre-2025 listings, tested on the ' + val.value_forward_test_n + ' from 2025+) ' + val.value_forward_rmse.toFixed(3) + ' vs naive ' + val.value_forward_naive_rmse.toFixed(3) + '; nested CV (picks (k, clip) in inner folds) ' + val.value_nested_rmse.toFixed(3) + ' — tuning adds nothing.';
+  document.getElementById('thin-note').textContent =
+    'Thin categories: Risk Curators — ranks #1–4, #8, #11–12 — rests on exactly one comparable peer (api3, 2.975×), and ' + D.thin_rows + ' of ' + D.board_size + ' rows sit in categories with two or fewer comparable peers. Shrinkage (k = 5) and winsorizing bound the damage, but the peer count next to every multiple above is the honest view of it.';
+  var of = val.odds_forward;
+  document.getElementById('odds-body').innerHTML =
+    oddsRow('5-fold CV (protocol folds)', val.odds_cv5) +
+    oddsRow('Leave-one-out (' + D.odds_fit.population + ' fits)', val.odds_loo) +
+    '<tr><td>Base rate (no model)</td>' + numCell(val.odds_base.log_loss, 3) + numCell(val.odds_base.brier, 3) + '<td class="num">0.500</td></tr>' +
+    oddsRow('Age-forward (listed before 2025 → 2025 or later)', of) +
+    '<tr><td>Age-forward base rate</td>' + numCell(of.base_log_loss, 3) + numCell(of.base_brier, 3) + '<td class="num">0.500</td></tr>';
+  function oddsRow(label, v) {
+    return '<tr><td>' + esc(label) + '</td>' + numCell(v.log_loss, 3) + numCell(v.brier, 3) + numCell(v.auc, 3) + '</tr>';
+  }
+  document.getElementById('odds-note').textContent =
+    'The odds beat the base rate in random folds and leave-one-out (5-fold log-loss ' + val.odds_cv5.log_loss.toFixed(3) + ' vs ' + val.odds_base.log_loss.toFixed(3) + ', AUC ' + val.odds_cv5.auc.toFixed(3) + '), and the full fit is well calibrated in-sample — but they FAIL the age-forward split: trained pre-2025 (n=' + of.train_n + '), tested 2025+ (n=' + of.test_n + '), log-loss ' + of.log_loss.toFixed(3) + ' is worse than the test base rate\u2019s ' + of.base_log_loss.toFixed(3) + ' (AUC ' + of.auc.toFixed(3) + '; mean predicted odds ' + of.mean_pred.toFixed(3) + ' vs observed rate ' + of.observed.toFixed(3) + '). Cause: censoring — older protocols have had time to launch, newer ones have not, and the snapshot carries no launch dates, so no true calendar walk-forward is possible. That is why the odds are a displayed column, never the rank key. Full-fit standardised coefficients: intercept ' + D.odds_fit.coefficients[0].toFixed(3) + ', logTVL ' + D.odds_fit.coefficients[1].toFixed(3) + ', log-age ' + D.odds_fit.coefficients[2].toFixed(3) + ', age-missing ' + D.odds_fit.coefficients[3].toFixed(3) + ', category logit ' + D.odds_fit.coefficients[4].toFixed(3) + ', growth ' + D.odds_fit.coefficients[5].toFixed(3) + ', log-chains ' + D.odds_fit.coefficients[6].toFixed(3) + '. Mean odds on the board: ' + D.odds_fit.mean_odds_pre_token.toFixed(3) + '.';
   document.querySelector('#gas-table tbody').innerHTML = D.gas_table.map(function (g) {
     return '<tr><td>' + esc(g.chains) + '</td><td class="num">$' + g.usd_per_tx.toFixed(2) + '</td></tr>';
   }).join('');
@@ -205,15 +189,13 @@
     document.getElementById('rowcount').textContent = rows.length + (rows.length === 1 ? ' row shown' : ' rows shown');
     body.innerHTML = rows.map(function (r) {
       var w = Math.max(2, Math.round((r.implied_value_usd / maxImplied) * 100));
-      var multCell = r.model.category_multiple.toFixed(3) + '×';
-      if (r.model.multiple_peers <= 1) multCell += ' <span class="pill thin">1 peer</span>';
       return '<tr data-slug="' + esc(r.slug) + '"' + (state.selected === r.slug ? ' class="selected"' : '') + '>' +
         '<td>' + r.rank + '</td>' +
         '<td><div class="pname">' + esc(r.name) + '</div><div class="psub">' + esc(r.category || 'Uncategorised') + ' on ' + esc(chainsShort(r)) + '</div></td>' +
         '<td class="num">' + money(r.tvl_usd) + '</td>' +
         '<td class="num">' + pct(r.change_7d) + '</td>' +
         '<td class="num">' + ageFmt(r.age_days) + '</td>' +
-        '<td class="num">' + multCell + '</td>' +
+        '<td class="num">' + r.model.category_multiple.toFixed(3) + '×</td>' +
         '<td class="num"><span class="bar"><i style="width:' + w + '%"></i></span>' + money(r.implied_value_usd) + '</td>' +
         '<td class="num">' + (r.odds * 100).toFixed(1) + '%</td>' +
         '<td class="num">' + money(r.expected_value_usd) + '</td>' +
