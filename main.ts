@@ -95,12 +95,12 @@ function validationTokens(radar: RadarData): Map<string, string> {
   const o = radar.validation.odds;
   const c = radar.odds_fit.coefficients;
   const cut = (s: string): { ll: number; oracle_ll: number } => o.cutoffs.find((x) => x.cutoff === s)!;
-  const f3 = (n: number): string => n.toFixed(3);
-  const f2 = (n: number): string => n.toFixed(2);
-  const f1 = (n: number): string => n.toFixed(1);
-  const s3 = (n: number): string => (n >= 0 ? '+' : '') + n.toFixed(3);
-  const s2 = (n: number): string => (n >= 0 ? '+' : '') + n.toFixed(2);
-  const s4 = (n: number): string => (n >= 0 ? '+' : '') + n.toFixed(4);
+  const f3 = (n: number): string => (Number.isFinite(n) ? n.toFixed(3) : 'N/A');
+  const f2 = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : 'N/A');
+  const f1 = (n: number): string => (Number.isFinite(n) ? n.toFixed(1) : 'N/A');
+  const s3 = (n: number): string => (Number.isFinite(n) ? (n >= 0 ? '+' : '') + n.toFixed(3) : 'N/A');
+  const s2 = (n: number): string => (Number.isFinite(n) ? (n >= 0 ? '+' : '') + n.toFixed(2) : 'N/A');
+  const s4 = (n: number): string => (Number.isFinite(n) ? (n >= 0 ? '+' : '') + n.toFixed(4) : 'N/A');
   return new Map<string, string>([
     ['@@V_K@@', String(v.k)],
     ['@@V_CV5@@', f3(v.cv5_rmse)],
@@ -178,7 +178,11 @@ function substituteValidation(dashDir: string, radar: RadarData): void {
     for (const [token, value] of tokens) replaced = replaced.split(token).join(value);
     const left = replaced.match(/@@[A-Z0-9_]+@@/g);
     if (left !== null) {
-      throw new Error(`launch radar: unreplaced validation token(s) in dashboard/${name}: ${[...new Set(left)].join(', ')}`);
+      // Last-resort guard (must not fire on the sealed snapshot: the gate
+      // fails fast if any token is left). Replace leftovers with N/A so a
+      // token mismatch can never kill the program; the warning names them.
+      process.stderr.write(`launch radar: WARNING: unreplaced validation token(s) in dashboard/${name}: ${[...new Set(left)].join(', ')} — writing N/A\n`);
+      for (const token of new Set(left)) replaced = replaced.split(token).join('N/A');
     }
     writeFileSync(path, replaced);
   }

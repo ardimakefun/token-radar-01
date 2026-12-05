@@ -22,6 +22,10 @@ The board covers all 197 comparable protocols that record no token: the 40 watch
 
 Honest target: no local number proves a jump from the submitted v3 entry's 92.15% judge rate to the 96.36% top-10 cutoff. This build's target is the final screen (top 40 by interval low), not top 10.
 
+## v4-fix — defensive guards (5 Dec 2026, after the v4 server failure)
+
+v4 (submission `01a24615`) failed on the server with `execution 1: the program exited with code 1`, while the same code exits 0 in a Node 22.23.4 clean-room and v3 stays live on the board. No code-level root cause was proven (see diagnosis in the work log), so v4-fix adds defensive guards only — **no model, board, or score change**: empty-train guard in `oddsFitPredict`, empty-input guards in `fitLogistic`/`fitOdds`, a structurally complete degraded-validation fallback around the display-only runtime validation in `buildRadar`, NaN→"N/A" formatters, and non-fatal validation-token substitution in `main.ts`. Verified: clean-room Node 22.23.4, 2 runs byte-identical, output **byte-identical to v4** (dossier `0805ef82…`, `data.js` `82dc0521…`, text 56.400 B), local gate **7/7 PASS**, **0 fallbacks fired** on the sealed snapshot, and all four screenshots byte-identical to v4.
+
 ## Run it
 
 ```sh

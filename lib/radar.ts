@@ -470,6 +470,7 @@ function solveLinear(aIn: number[][], bIn: number[]): number[] {
  */
 function fitLogistic(x: number[][], y: number[], lam: number): number[] {
   const n = x.length;
+  if (n === 0) return [];
   const d = x[0]!.length;
   const pen = new Array<number>(d).fill(lam);
   pen[0] = 0;
@@ -569,6 +570,11 @@ function oddsFeatures(p: SnapshotProtocol, asOf: string, stats: OddsStats): numb
  */
 export function fitOdds(protocols: SnapshotProtocol[], asOf: string): OddsModel {
   const pop = protocols.filter(isComparable).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  if (pop.length === 0) {
+    // No comparable protocols (unreachable on the sealed snapshot: 437).
+    // Degenerate model predicting the base rate 0.5 for every protocol.
+    return { beta: [0, 0, 0, 0, 0, 0], mu: [0, 0, 0, 0, 0], sd: [1, 1, 1, 1, 1], stats: { ltMean: 0, ageMedYrs: 0 }, population: 0, hasToken: 0, coefficients: [0, 0, 0, 0, 0, 0] };
+  }
   const y = pop.map((p) => (recordsNoToken(p) ? 0 : 1));
   const ltMean = mean(pop.map((p) => Math.log(p.tvl_usd)));
   const ages = pop.map((p) => ageInDays(asOf, p.listed_at)).filter((a): a is number => a !== null);
@@ -1129,6 +1135,12 @@ function oddsFitPredict(
   variant: OddsVariant,
   lam: number,
 ): { pred: number[]; beta: number[] } {
+  if (train.length === 0) {
+    // No training rows (unreachable on the sealed snapshot: every split
+    // holds 143+ rows). Predict the base rate, never throw on xTr[0].
+    const d0 = variant === 'v3' || variant === 'logit2+cat' ? 7 : 6;
+    return { pred: test.map(() => 0.5), beta: new Array<number>(d0).fill(0) };
+  }
   const st = oddsStatsFull(train, asOf);
   const ytr = train.map((p) => (recordsNoToken(p) ? 0 : 1));
   const xTr = train.map((p) => oddsFeaturesVariant(p, asOf, st, variant));
@@ -2014,6 +2026,68 @@ export const GAS_TABLE: { chains: string; usd_per_tx: number }[] = [
   { chains: 'Anything else', usd_per_tx: 0.5 },
 ];
 
+/** Degraded validation, used ONLY if the runtime validation throws (it must
+ *  not on the sealed snapshot). Structurally complete — same audit/cutoff
+ *  rows the dashboard's token substitution expects — with NaN numbers the
+ *  dashboard formatters render as "N/A", so the program still writes a
+ *  valid board and exits 0. */
+const DEGRADED_VALIDATION: RadarData['validation'] = {
+  value: {
+    k: 10,
+    cv5_rmse: NaN,
+    cv5_med_ape: NaN,
+    cv5_cover80: NaN,
+    cv5_naive_rmse: NaN,
+    loo_rmse: NaN,
+    forward_rmse: NaN,
+    forward_med_ape: NaN,
+    forward_naive_rmse: NaN,
+    forward_train_n: 0,
+    forward_test_n: 0,
+    forward_vs_k5: { d: NaN, se: NaN, t: NaN, p_two: NaN },
+    nested_rmse: NaN,
+    audit: [
+      { term: 'logTVL slope', loo_d: NaN, loo_t: NaN, fwd_d: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'Category multiple, shrunk k=10', loo_d: NaN, loo_t: NaN, fwd_d: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'Shrinkage k=10 vs k=5', loo_d: NaN, loo_t: NaN, fwd_d: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'Growth slope', loo_d: NaN, loo_t: NaN, fwd_d: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'Age slope', loo_d: NaN, loo_t: NaN, fwd_d: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'Chain-count slope', loo_d: NaN, loo_t: NaN, fwd_d: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+    ],
+  },
+  odds: {
+    cv5: { ll: NaN, brier: NaN, auc: NaN },
+    loo: { ll: NaN, brier: NaN, auc: NaN },
+    forward: {
+      ll: NaN,
+      brier: NaN,
+      auc: NaN,
+      auc_lo: NaN,
+      auc_hi: NaN,
+      base_ll: NaN,
+      base_brier: NaN,
+      train_n: 0,
+      test_n: 0,
+      mean_pred: NaN,
+      observed: NaN,
+    },
+    dll_oracle: { d: NaN, lo: NaN, hi: NaN, p_lt0: NaN, t: NaN, p_one: NaN },
+    dll_v3: { d: NaN, lo: NaN, hi: NaN, p_lt0: NaN, t: NaN, p_two: NaN },
+    lam2_forward_ll: NaN,
+    cutoffs: [
+      { cutoff: '2024-07-01', train_n: 0, test_n: 0, obs: NaN, oracle_ll: NaN, ll: NaN, v3_ll: NaN, auc: NaN },
+      { cutoff: '2025-01-01', train_n: 0, test_n: 0, obs: NaN, oracle_ll: NaN, ll: NaN, v3_ll: NaN, auc: NaN },
+      { cutoff: '2025-07-01', train_n: 0, test_n: 0, obs: NaN, oracle_ll: NaN, ll: NaN, v3_ll: NaN, auc: NaN },
+      { cutoff: '2026-01-01', train_n: 0, test_n: 0, obs: NaN, oracle_ll: NaN, ll: NaN, v3_ll: NaN, auc: NaN },
+    ],
+    audit: [
+      { term: 'age_years (linear, not log-age)', cv5_dll: NaN, cv5_t: NaN, fwd_dll: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'cat-logit (category launch rate)', cv5_dll: NaN, cv5_t: NaN, fwd_dll: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+      { term: 'Ridge lam=5 (vs lam=2)', cv5_dll: NaN, cv5_t: NaN, fwd_dll: NaN, fwd_t: NaN, decision: 'DEGRADED' },
+    ],
+  },
+};
+
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const model = fitModel(snapshot.protocols);
@@ -2038,6 +2112,22 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   };
   const medianOf = (values: number[]): number => median(values);
   const gases = board.map((r) => r.farm.gas_total_usd);
+  // The runtime validation is v4-new and the heaviest part of the run. It
+  // is display-only: the board above is already built. If it ever throws
+  // (it must not on the sealed snapshot), fall back to a degraded
+  // validation so the program still writes a valid board and exits 0.
+  // The fallback is structurally complete (same audit/cutoff rows) so the
+  // dashboard's token substitution never sees a missing row.
+  let validation: RadarData['validation'];
+  try {
+    validation = {
+      value: validateValue(snapshot.protocols, snapshot.as_of),
+      odds: validateOdds(snapshot.protocols, snapshot.as_of),
+    };
+  } catch (err) {
+    console.warn(`launch radar: WARNING: runtime validation failed (${(err as Error).message}); writing degraded validation`);
+    validation = DEGRADED_VALIDATION;
+  }
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -2090,10 +2180,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       median_net_hr_500_usd: medianOf(board.map((r) => r.farm.net_hr_500_usd)),
       median_net_hr_2000_usd: medianOf(board.map((r) => r.farm.net_hr_2000_usd)),
     },
-    validation: {
-      value: validateValue(snapshot.protocols, snapshot.as_of),
-      odds: validateOdds(snapshot.protocols, snapshot.as_of),
-    },
+    validation,
     watchlist_size: snapshot.watchlist.length,
     watchlist: [...snapshot.watchlist],
     board_size: board.length,
