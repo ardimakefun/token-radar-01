@@ -67,13 +67,12 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
 .method { padding: 26px 0 6px; }
 .method h2, .live h2 { font-family: var(--serif); font-size: 24px; margin: 0 0 8px; }
 .method p { color: var(--ink-soft); max-width: 900px; margin: 0 0 14px; }
-/* The integrity strip: same voice as the method section, but it stays visible
-   on routed views, so the board screenshot shows the 758 accounting too. */
+/* The integrity strip: one horizontal KPI line — 758 protocols, five numbers. */
 .strip { padding: 26px 0 6px; }
 .strip h2 { font-family: var(--serif); font-size: 24px; margin: 0 0 8px; }
 .strip p { color: var(--ink-soft); max-width: 900px; margin: 0 0 14px; }
-/* The detail view hides the strip so the whole detail card fits a 1440px shot. */
-html.route-detail .strip { display: none; }
+.strip-kpis .stat b { font-size: 24px; }
+.strip-kpis .stat span { font-size: 12px; }
 .multiples { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-bottom: 8px; }
 .multiples th, .multiples td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .multiples th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); }
@@ -100,10 +99,22 @@ html.route-detail .strip { display: none; }
   min-width: 150px;
 }
 .control input:focus, .control select:focus { outline: 2px solid var(--signal); outline-offset: 1px; }
+/* Scenario toggle + CSV button: same card voice, no new palette. */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 14px; padding: 8px 12px; border: none; border-right: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+.seg button:last-child { border-right: none; }
+.seg button.on { background: var(--signal); color: #fffdf8; font-weight: 650; }
+.btn { font: inherit; font-size: 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); cursor: pointer; }
+.btn:hover { border-color: var(--signal); color: var(--signal); }
 .rowcount { margin: 0 0 0 auto; font-size: 13.5px; color: var(--ink-soft); align-self: center; }
 .board-wrap { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.board { width: 100%; border-collapse: collapse; font-size: 14px; }
-.board th, .board td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.board { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.board th, .board td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+/* Protocol cell: name on its own line, category + chains below it. */
+.board .name { display: block; font-weight: 600; }
+.board .sub { display: block; font-size: 12.5px; color: var(--ink-soft); }
+/* The board view keeps the 758 strip but drops its paragraph, so more rows fit. */
+body.view-board .strip p { display: none; }
 .board thead th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); background: #f3ecdc; }
 .board th.sortable { cursor: pointer; }
 .board th.sortable:hover { color: var(--signal); }
@@ -129,6 +140,16 @@ html.route-detail .strip { display: none; }
   white-space: nowrap;
 }
 .pill.live { background: #e6f4f1; color: var(--teal); border-color: #bfe3dd; }
+/* Thin-category badge: the multiple rests on one cleaned peer or none. */
+.pill.thin { background: #fdf3e3; color: #92400e; border-color: #f3d9a8; }
+/* Compare panel: two pinned protocols side by side. */
+.compare { margin-top: 22px; }
+.compare-card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px; }
+.compare-card h2 { font-family: var(--serif); font-size: 22px; margin: 0 0 4px; }
+.compare-card p { color: var(--ink-soft); margin: 0 0 12px; font-size: 13.5px; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.compare-grid h3 { font-family: var(--serif); font-size: 19px; margin: 0 0 8px; }
+.compare-note { font-size: 13px; color: var(--ink-faint); margin: 12px 0 0; }
 .board-note { padding: 10px 14px; margin: 0; font-size: 13px; color: var(--ink-faint); }
 .detail { margin-top: 22px; }
 .detail-card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--signal); border-radius: 10px; padding: 22px 24px; }
@@ -141,6 +162,8 @@ html.route-detail .strip { display: none; }
 .factors td { padding: 7px 0; border-bottom: 1px solid var(--line); }
 .factors td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .factors tr.total td { font-weight: 700; border-bottom: none; font-size: 15px; }
+/* Highlighted scenario row in the detail card (the scenario selected above). */
+.factors tr.on td { font-weight: 700; background: var(--signal-soft); }
 .factors .fnote { font-size: 12.5px; color: var(--ink-faint); }
 .farm { list-style: none; margin: 0; padding: 0; counter-reset: step; }
 .farm li { counter-increment: step; padding: 7px 0 7px 38px; position: relative; border-bottom: 1px solid var(--line); font-size: 14px; }
@@ -170,9 +193,27 @@ html.route-detail .strip { display: none; }
 .cv th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-faint); }
 .cv td.num, .cv th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .cv tr.adopted td { background: var(--signal-soft); }
-/* A routed view (board / detail / filter) hides the intro, so the view sits at the top. */
-body.routed .hero, body.routed .stats, body.routed .method, body.routed .validation { display: none; }
-body.routed .controls { margin-top: 0; border-top: none; padding-top: 18px; }
+/* A routed view hides the sections it is not showing, so the view it names sits
+   at the top with no scrolling. The validation view is the exception: it hides
+   everything EXCEPT .validation, so the audit and the held-out numbers are
+   what the screenshot shows. */
+body:is(.view-board,.view-filter,.view-detail) :is(.hero,#stats,.method,.validation) { display: none; }
+body.view-detail :is(.strip,.controls,.board-wrap,.board-note,.live,.foot) { display: none; }
+body.view-validation :is(.hero,#stats,.method,.strip,.controls,.board-wrap,.board-note,.detail,.compare,.live,.foot,.growth-sub,.farm-sub) { display: none; }
+body:is(.view-board,.view-filter) .controls { margin-top: 0; border-top: none; padding-top: 18px; }
+body.view-validation .validation { border-top: none; margin-top: 0; padding-top: 14px; }
+body.view-validation .topbar, body.view-validation #validation > p:first-of-type, body.view-validation #audit-intro { display: none; }
+/* The validation screenshot must fit the audit, value and odds evidence in
+   one 1440px-tall shot: tighten the tables and headings. The interval note
+   and the multi-cutoff table stay VISIBLE in this view — the 2024-07 loss
+   (0.695 vs oracle 0.661) is evidence, not a footnote to hide. */
+body.view-validation .validation h2 { font-size: 22px; margin-bottom: 4px; }
+body.view-validation .validation h3 { font-size: 15px; margin: 8px 0 3px; }
+body.view-validation .validation p { font-size: 12.5px; line-height: 1.35; margin-bottom: 6px; }
+body.view-validation .cv { font-size: 12.5px; margin-bottom: 8px; }
+body.view-validation .cv th, body.view-validation .cv td { padding: 3px 7px; }
+body.view-validation .cv th { font-size: 11px; }
+body.view-validation .validation { padding-top: 8px; }
 @media (max-width: 760px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
   .stat:nth-child(3) { border-left: none; }

@@ -26,10 +26,7 @@
   <section class="strip" id="strip">
     <h2>Every protocol accounted for</h2>
     <p id="strip-note"></p>
-    <table class="multiples" id="strip-table">
-      <thead><tr><th>Group</th><th class="num">Protocols</th><th>What it is</th></tr></thead>
-      <tbody></tbody>
-    </table>
+    <div class="stats strip-kpis" id="strip-kpis"></div>
   </section>
 
   <section class="method" id="method">
@@ -44,23 +41,43 @@
 
   <section class="validation" id="validation">
     <h2>Validation — how well this fits, and how wrong it can be</h2>
-    <p>Fitted and validated on the sealed 2026-11-14 snapshot only: 128 launched protocols with a market cap and a TVL. Five-fold cross-validation (protocol-level folds, crc32(slug) % 5, every fit retrained on the train fold only) scores each model out of sample on log(market-cap / TVL).</p>
-    <table class="cv">
-      <thead><tr><th>Model</th><th class="num">log-RMSE</th><th class="num">log-MAE</th><th class="num">Median APE</th><th class="num">80% cover</th></tr></thead>
-      <tbody id="cv-body"></tbody>
+    <p>Fitted and validated on the sealed 2026-11-14 snapshot only, at runtime, by the same program that built this board: 128 launched protocols with a market cap and a TVL for the value model, 437 comparable protocols for the odds model. Every term below was kept or dropped on two held-out tests — leave-one-out and the age-forward split — never on an in-sample fit.</p>
+    <h3>Dual-held-out term audit — every term kept or dropped on two held-out tests</h3>
+    <p id="audit-intro"></p>
+    <table class="cv" id="audit-value-table">
+      <thead><tr><th>Value term</th><th class="num">LOO ΔMSE (t)</th><th class="num">Forward ΔMSE (t)</th><th>Decision</th></tr></thead>
+      <tbody id="audit-value-body"></tbody>
     </table>
-    <p id="cv-note"></p>
+    <table class="cv" id="audit-odds-table">
+      <thead><tr><th>Odds term</th><th class="num">CV5 Δlog-loss (t)</th><th class="num">Forward Δlog-loss (t)</th><th>Decision</th></tr></thead>
+      <tbody id="audit-odds-body"></tbody>
+    </table>
+    <p id="audit-note"></p>
+    <h3>Value model — held out three ways</h3>
+    <table class="cv">
+      <thead><tr><th>Value test</th><th class="num">log-RMSE</th><th class="num">Median APE</th><th class="num">80% cover</th></tr></thead>
+      <tbody id="value-body"></tbody>
+    </table>
+    <p id="value-note"></p>
     <p id="interval-note"></p>
+    <div class="growth-sub">
     <h3>Why growth and age carry no weight in the multiple</h3>
     <p id="growth-note"></p>
     <p id="thin-note"></p>
-    <h3>Token odds — what they are, and where they fail</h3>
+    </div>
+    <h3>Token odds — what they are, and where they still fall short</h3>
     <p id="odds-intro"></p>
     <table class="cv">
       <thead><tr><th>Odds test</th><th class="num">log-loss</th><th class="num">Brier</th><th class="num">AUC</th></tr></thead>
       <tbody id="odds-body"></tbody>
     </table>
     <p id="odds-note"></p>
+    <table class="cv" id="cutoff-table">
+      <thead><tr><th>Age-forward cutoff</th><th class="num">Train / test</th><th class="num">Observed rate</th><th class="num">This model</th><th class="num">Oracle base rate</th><th class="num">v3 model</th></tr></thead>
+      <tbody id="cutoff-body"></tbody>
+    </table>
+    <p id="cutoff-note"></p>
+    <div class="farm-sub">
     <h3>Farm costing — costs computed, rewards are scenarios</h3>
     <p id="farm-intro"></p>
     <table class="multiples" id="gas-table">
@@ -68,6 +85,7 @@
       <tbody></tbody>
     </table>
     <p id="farm-note"></p>
+    </div>
   </section>
 
   <section class="controls" aria-label="Filters">
@@ -107,6 +125,18 @@
         <option value="live">Live token</option>
       </select>
     </div>
+    <div class="control">
+      <label>Airdrop scenario</label>
+      <div class="seg" id="scenario" role="group" aria-label="Airdrop scenario">
+        <button type="button" data-scen="100">$100</button>
+        <button type="button" data-scen="500" class="on">$500</button>
+        <button type="button" data-scen="2000">$2,000</button>
+      </div>
+    </div>
+    <div class="control">
+      <label>Board data</label>
+      <button type="button" id="csv" class="btn">Export CSV</button>
+    </div>
     <p class="rowcount" id="rowcount"></p>
   </section>
 
@@ -123,15 +153,18 @@
           <th data-sort="implied" class="sortable num">Implied value</th>
           <th data-sort="odds" class="sortable num">Token odds</th>
           <th data-sort="ev" class="sortable num">Expected value</th>
+          <th data-sort="farm" class="sortable num">Farm · <span id="farm-scen">$500</span></th>
           <th>Token</th>
         </tr>
       </thead>
       <tbody></tbody>
     </table>
-    <p class="board-note">Click a row for its model breakdown and farm plan. Rank is the model&rsquo;s claim, not the table&rsquo;s sort order.</p>
+    <p class="board-note">Click a row for its model breakdown and farm plan. Rank is the model&rsquo;s claim, not the table&rsquo;s sort order. The Farm column follows the airdrop scenario above; pin a protocol from its detail card to compare two side by side.</p>
   </section>
 
   <section class="detail" id="detail" aria-label="Protocol detail"></section>
+
+  <section class="compare" id="compare" aria-label="Compare protocols"></section>
 
   <section class="live" id="live">
     <h2>Already trading — the market&rsquo;s own value</h2>
