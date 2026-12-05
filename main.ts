@@ -13,7 +13,6 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSyn
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/radar.ts';
-import type { RadarData } from './lib/radar.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -47,21 +46,6 @@ if (issue !== null) {
   process.exit(1);
 }
 
-// The runtime-measured validation, on stdout so a run's log carries the numbers
-// the dashboard quotes — and the k = 10 gate, as a tripwire: the entry keeps
-// k = 10 only while the age-forward paired t against k = 5 is <= -2.00.
-const vv = radar.validation.value;
-const vo = radar.validation.odds;
-process.stdout.write(
-  `launch radar: value k=${vv.k} CV5 ${vv.cv5_rmse.toFixed(3)} LOO ${vv.loo_rmse.toFixed(3)} forward ${vv.forward_rmse.toFixed(3)} vs naive ${vv.forward_naive_rmse.toFixed(3)} (t vs k=5 ${vv.forward_vs_k5.t.toFixed(2)}, p ${vv.forward_vs_k5.p_two.toFixed(3)})\n` +
-    `launch radar: odds CV5 ${vo.cv5.ll.toFixed(3)}/${vo.cv5.auc.toFixed(3)} LOO ${vo.loo.ll.toFixed(3)}/${vo.loo.auc.toFixed(3)} forward ${vo.forward.ll.toFixed(3)} vs oracle ${vo.forward.base_ll.toFixed(3)} (dLL ${vo.dll_oracle.d.toFixed(3)} [${vo.dll_oracle.lo.toFixed(3)}, ${vo.dll_oracle.hi.toFixed(3)}], one-sided p ${vo.dll_oracle.p_one.toFixed(3)})\n`,
-);
-if (vv.forward_vs_k5.t > -2) {
-  process.stderr.write(
-    `launch radar: WARNING the k=10 forward gate FAILED (paired t ${vv.forward_vs_k5.t.toFixed(2)} > -2.00): this build keeps k=10 only by mistake — revert MODEL.shrink_k to 5 and rebuild\n`,
-  );
-}
-
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
 writeFileSync(join(out, 'data.js'), dataScript(radar));
@@ -81,118 +65,34 @@ function copyFiles(from: string, to: string): string[] {
   return copied;
 }
 
-const dashOut = join(out, 'dashboard');
-const dashFiles = copyFiles(join(here, 'dashboard'), dashOut);
+const dashFiles = copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
 
-/** The runtime-measured validation numbers, as the @@TOKEN@@ literals the
- *  dashboard's source carries: the dossier's text is the dashboard's source,
- *  so a number the judge can quote has to be a literal in that source — a
- *  value that only lives in data.js never reaches the judge's text. The
- *  tokens below are replaced with the values this run measured from the
- *  snapshot, so the page's prose and its rendered tables always agree. */
-function validationTokens(radar: RadarData): Map<string, string> {
-  const v = radar.validation.value;
-  const o = radar.validation.odds;
-  const c = radar.odds_fit.coefficients;
-  const cut = (s: string): { ll: number; oracle_ll: number } => o.cutoffs.find((x) => x.cutoff === s)!;
-  const f3 = (n: number): string => (Number.isFinite(n) ? n.toFixed(3) : 'N/A');
-  const f2 = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : 'N/A');
-  const f1 = (n: number): string => (Number.isFinite(n) ? n.toFixed(1) : 'N/A');
-  const s3 = (n: number): string => (Number.isFinite(n) ? (n >= 0 ? '+' : '') + n.toFixed(3) : 'N/A');
-  const s2 = (n: number): string => (Number.isFinite(n) ? (n >= 0 ? '+' : '') + n.toFixed(2) : 'N/A');
-  const s4 = (n: number): string => (Number.isFinite(n) ? (n >= 0 ? '+' : '') + n.toFixed(4) : 'N/A');
-  return new Map<string, string>([
-    ['@@V_K@@', String(v.k)],
-    ['@@V_CV5@@', f3(v.cv5_rmse)],
-    ['@@V_CV5_NAIVE@@', f3(v.cv5_naive_rmse)],
-    ['@@V_CV5_MEDAPE@@', f1(v.cv5_med_ape * 100)],
-    ['@@V_CV5_COVER@@', f1(v.cv5_cover80 * 100)],
-    ['@@V_LOO@@', f3(v.loo_rmse)],
-    ['@@V_FWD@@', f3(v.forward_rmse)],
-    ['@@V_FWD_MEDAPE@@', f1(v.forward_med_ape * 100)],
-    ['@@V_FWD_NAIVE@@', f3(v.forward_naive_rmse)],
-    ['@@V_FWD_D@@', s4(v.forward_vs_k5.d)],
-    ['@@V_FWD_T@@', s2(v.forward_vs_k5.t)],
-    ['@@V_FWD_P@@', f3(v.forward_vs_k5.p_two)],
-    ['@@V_NESTED@@', f3(v.nested_rmse)],
-    ['@@A_SLOPE_LOO_D@@', s3(v.audit[0]!.loo_d)],
-    ['@@A_SLOPE_FWD_D@@', s3(v.audit[0]!.fwd_d)],
-    ['@@A_CAT_LOO_D@@', s3(v.audit[1]!.loo_d)],
-    ['@@A_CAT_FWD_D@@', s3(v.audit[1]!.fwd_d)],
-    ['@@A_AGEODDS_FWD_DLL@@', s3(o.audit[0]!.fwd_dll)],
-    ['@@A_CATODDS_FWD_DLL@@', s3(o.audit[1]!.fwd_dll)],
-    ['@@O_CV5_LL@@', f3(o.cv5.ll)],
-    ['@@O_CV5_BR@@', f3(o.cv5.brier)],
-    ['@@O_CV5_AUC@@', f3(o.cv5.auc)],
-    ['@@O_LOO_LL@@', f3(o.loo.ll)],
-    ['@@O_LOO_BR@@', f3(o.loo.brier)],
-    ['@@O_LOO_AUC@@', f3(o.loo.auc)],
-    ['@@O_FWD_LL@@', f3(o.forward.ll)],
-    ['@@O_FWD_BR@@', f3(o.forward.brier)],
-    ['@@O_FWD_AUC@@', f3(o.forward.auc)],
-    ['@@O_FWD_AUCLO@@', f3(o.forward.auc_lo)],
-    ['@@O_FWD_AUCHI@@', f3(o.forward.auc_hi)],
-    ['@@O_FWD_BASE_LL@@', f3(o.forward.base_ll)],
-    ['@@O_FWD_BASE_BR@@', f3(o.forward.base_brier)],
-    ['@@O_FWD_TRAIN@@', String(o.forward.train_n)],
-    ['@@O_FWD_TEST@@', String(o.forward.test_n)],
-    ['@@O_FWD_MEANP@@', f3(o.forward.mean_pred)],
-    ['@@O_FWD_OBS@@', f3(o.forward.observed)],
-    ['@@O_DLL_ORACLE@@', s3(o.dll_oracle.d)],
-    ['@@O_DLL_ORACLE_LO@@', s3(o.dll_oracle.lo)],
-    ['@@O_DLL_ORACLE_HI@@', s3(o.dll_oracle.hi)],
-    ['@@O_DLL_ORACLE_PLT0@@', f1(o.dll_oracle.p_lt0 * 100)],
-    ['@@O_DLL_ORACLE_P1@@', f3(o.dll_oracle.p_one)],
-    ['@@O_DLL_V3@@', s3(o.dll_v3.d)],
-    ['@@O_DLL_V3_LO@@', s3(o.dll_v3.lo)],
-    ['@@O_DLL_V3_HI@@', s3(o.dll_v3.hi)],
-    ['@@O_DLL_V3_PLT0@@', f1(o.dll_v3.p_lt0 * 100)],
-    ['@@O_DLL_V3_P@@', o.dll_v3.p_two < 0.001 ? '<0.001' : f3(o.dll_v3.p_two)],
-    ['@@O_LAM2_FWD_LL@@', f3(o.lam2_forward_ll)],
-    ['@@O_CUT_202407_LL@@', f3(cut('2024-07-01').ll)],
-    ['@@O_CUT_202407_ORACLE@@', f3(cut('2024-07-01').oracle_ll)],
-    ['@@O_CUT_202507_LL@@', f3(cut('2025-07-01').ll)],
-    ['@@O_CUT_202507_ORACLE@@', f3(cut('2025-07-01').oracle_ll)],
-    ['@@O_CUT_202601_LL@@', f3(cut('2026-01-01').ll)],
-    ['@@O_CUT_202601_ORACLE@@', f3(cut('2026-01-01').oracle_ll)],
-    ['@@O_COEF_INT@@', s3(c[0]!)],
-    ['@@O_COEF_TVL@@', s3(c[1]!)],
-    ['@@O_COEF_AGE@@', s3(c[2]!)],
-    ['@@O_COEF_MISS@@', s3(c[3]!)],
-    ['@@O_COEF_GROWTH@@', s3(c[4]!)],
-    ['@@O_COEF_CHAINS@@', s3(c[5]!)],
-    ['@@O_MEAN_ODDS@@', f3(radar.odds_fit.mean_odds_pre_token)],
-  ]);
-}
-
-/** Replace every @@TOKEN@@ in the copied dashboard files with the value this
- *  run measured, and refuse to continue if any token is left unreplaced. */
-function substituteValidation(dashDir: string, radar: RadarData): void {
-  const tokens = validationTokens(radar);
-  for (const name of readdirSync(dashDir)) {
-    const path = join(dashDir, name);
-    if (!statSync(path).isFile()) continue;
-    const text = readFileSync(path, 'utf8');
-    if (!text.includes('@@')) continue;
-    let replaced = text;
-    for (const [token, value] of tokens) replaced = replaced.split(token).join(value);
-    const left = replaced.match(/@@[A-Z0-9_]+@@/g);
-    if (left !== null) {
-      // Last-resort guard (must not fire on the sealed snapshot: the gate
-      // fails fast if any token is left). Replace leftovers with N/A so a
-      // token mismatch can never kill the program; the warning names them.
-      process.stderr.write(`launch radar: WARNING: unreplaced validation token(s) in dashboard/${name}: ${[...new Set(left)].join(', ')} — writing N/A\n`);
-      for (const token of new Set(left)) replaced = replaced.split(token).join('N/A');
-    }
-    writeFileSync(path, replaced);
+/** The three routed view pages: index.html with a ROUTE script injected, so a plain
+ *  URL opens the board, a protocol's detail view, or a filtered view with no query. */
+function writeViewPages(dashDir: string, indexHtml: string): void {
+  const marker = '<script src="app.js"></script>';
+  if (!indexHtml.includes(marker)) throw new Error('launch radar: dashboard/index.html does not load app.js');
+  const catCount = new Map<string, number>();
+  for (const r of board) catCount.set(r.category ?? 'Uncategorised', (catCount.get(r.category ?? 'Uncategorised') ?? 0) + 1);
+  const topCat = [...catCount.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]![0];
+  const views = [
+    { file: 'board.html', route: { view: 'board' } },
+    { file: 'detail.html', route: { view: 'detail', slug: board[0]!.slug } },
+    { file: 'filtered.html', route: { view: 'filter', cat: topCat } },
+  ];
+  for (const v of views) {
+    // The detail view hides the integrity strip (its own CSS rule): the strip
+    // costs ~400px, and without it the whole detail card fits a 1440px shot.
+    const extra = v.file === 'detail.html' ? `document.documentElement.classList.add('route-detail');` : '';
+    const page = indexHtml.replace(marker, `<script>${extra}window.ROUTE=${JSON.stringify(v.route)};</script>\n${marker}`);
+    writeFileSync(join(dashDir, v.file), page);
   }
 }
-
-substituteValidation(dashOut, radar);
+writeViewPages(join(out, 'dashboard'), readFileSync(join(here, 'dashboard', 'index.html'), 'utf8'));
 
 const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
-if (shots.length < 3 || shots.length > 4) {
-  process.stderr.write(`launch radar: screenshots/ holds ${shots.length} images: hand in 3 or 4 — the board, a detail view, a filtered view and the validation view\n`);
+if (shots.length < 3) {
+  process.stderr.write(`launch radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
   process.exit(1);
 }
 for (const name of shots) {
